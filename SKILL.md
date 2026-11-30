@@ -119,6 +119,11 @@ so the page is the root `index.html` (+ `.nojekyll`); keep `docs/index.html` ide
 `run-check-edi.bat` (asks SHED, writes `output/EDI-<date-time>.xlsx`), `requirements.txt`, `.gitignore`
 (input/, output/, tests/, *.xls, *.xlsx, *.pdf never go up).
 
+**job-08 (2026-11-30, KMTC ULSAN 2618S, LCH):** 26-page bundle, 34 MF B/Ls (13 have no ENTER — not in the PDF at all).
+New forms KODAI, HITACHI VANTEC, DSV WT&DIMS, MJ LOGISTICS, WIDE LOGISTICS (screenshot pasted over the table), rider
+container list. Regression after these changes: job-01…07 only improvements (thin boxes now found, consignee + MF
+address, no MEAS. + MF 0.000) ; forwarder test 138/138.
+
 **Web vs PC test 2026-11-27 (SWDN, job-07):** every text page identical to the PC report; only the 5 scanned
 (orange) B/Ls differ (Tesseract vs Windows OCR) plus the totals that follow from them. Found on the way: Pyodide's
 PyMuPDF 1.26.3 keeps double spaces inside a line (`Gross Weigh  Volume`) where the PC's 1.28.2 has one, so
@@ -270,6 +275,17 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | ENTER package `FLEXIBAG` / `FLEXITANK` | kept apart: FLEXIBAG ≠ FLEXITANK (user, 2026-11-27) | 2026-11-27 (job-07 p10) |
 | STATUS typed `ลากตุ้` (ุ instead of ู) | repaired to ลากตู้ = CY | 2026-11-27 (job-07 p32) |
 | ENTER `CL9` / `CL 9` / `CL.9` vs MF `CLASS 9` (user: "CL ก็คือ CLASS ถูกต้อง") | `apply_bundle_rules` turns `CL n` into `CLASS n` in ENTER DESC/MARKS (also the red-box text) only when that B/L's MF has `CLASS n`; ENTER DG gets the CLASS from it. Regression: job-07 13 cells (1002364 DESC now matches, 3 DG B/Ls show CLASS 9), job-01…06 0 | 2026-11-27 (job-07 p6, p7, p16) |
+| **KODAI** Thai letter `ขอแก้ไขรายละเอียดในB/L` (lines `MARKS.: … / NO. OF PACKAGES: … / DESCRIPTION: … / CONSIGNEE: … / WEIGHT: … / STATUS: …`) | LETTER + profile `KODAI` (rx only; `_apply_rx` now also takes MARKS / DESC / CONT) | 2026-11-30 (job-08 p1) |
+| **HITACHI TRANSPORT SYSTEM VANTEC** letter (MARK& NOS. / PACKAGES / DESCRIPTION OF GOODS / G.W. / CONSIGNEE; MEAS. as `(18.08M3)` under G.W.) | LETTER + profile `HITACHI VANTEC` | 2026-11-30 (job-08 p2) |
+| **DSV AMENDMENT OF MANIFEST, `WT & DIMS` layout** (Mark & Numbers / PKGS TYPE / DESCRIPTION OF GOODS / WT & DIMS; values left-aligned) | still SHARED_DSV; when the DSV reader gets no PKG and no G.W., profile `DSV WT&DIMS` (new key `xcuts` = fixed column edges) reads the page, DG from DESC; container `SKLU…(20GP)` in DESC moves to CNTR | 2026-11-30 (job-08 p4-5) |
+| **MJ LOGISTICS** `Enter BL` (label, value on the next lines: Consignee Name / Shipping Mark / No. & Kind of Container / Packages / Description of Goods / Gross Weight / CBM / Status; right column Container No.) | LETTER + profile with new key `blocks` (`_apply_blocks`, `split`: right column x ≥ 380) | 2026-11-30 (job-08 p12) |
+| **WIDE LOGISTICS** `FOR AMENDMENT OF BILL OF LADING` (MARKS / PACKAGES / DESCRIPTION / WEIGHT / CBM) — the customer **pasted a screenshot of the B/L over the table**; the text underneath is an old template (other values) | `page_lines`: a large image drawn **after** text, over cargo text (KGS/CBM/PALLETS…), whose OCR words mostly differ from the text under it, **hides** that text → those lines are dropped, the image is OCR'd (`img_ocr`), `page_kind` ignores OCR'd image text, rows orange; profile key `img_table` → `_apply_img_table` (G.W./CBM by unit, OCR 0→e/o, 5→s; PKG from `15 PALLETS … OF`; MARKS left ~25% up to `// CONTAINER NO //`; DESC middle) | 2026-11-30 (job-08 p13-16) |
+| ATTACHED RIDER `<< Container Information >>` (container list) | containers on a rider page are added to the B/L | 2026-11-30 (job-08 p26) |
+| Rider DESC `*TRANSIT CARGO …` / `** 09-…` / `*** EMAIL : …` | the rider description no longer stops at `*` lines (MF keeps them in DESC; ENTER may be longer than MF) | 2026-11-30 (job-08 p7) |
+| Customer typed `Enter BL cargo movement 7 /cy` on the B/L (to Laos) | `CARGO MOVEMENT n` anywhere in ENTER text = ENTER movement → Laos rule compares it | 2026-11-30 (job-08 p10) |
+| MF CONSIGNEE = name + address (`ABC CO.,LTD. (street, town, MYANMAR) …`), ENTER name only | ENTER name that starts the MF consignee = match (note shows the address) | 2026-11-30 (job-08 p6) |
+| ENTER gives no MEAS. and MF MEAS. = 0.000 | match (nothing on either side) | 2026-11-30 (job-08 p1) |
+| Thin red boxes (8–9 pt high) / long DESC lines past the G.W. column | box finder accepts height > 6 pt; boxed words are taken along the whole DESC line | 2026-11-30 (job-08 p8) |
 | Scanned ARRIVAL NOTICE: weight row 4–5pt off the SHIPPER'S LOAD row, `24,016.000 KGS :` (column rule read as `:`), `55. eoeo` / `49, øee` (space inside a number), `CBM` unreadable, `& WEIGHT` split off | OCR row tolerance 6pt (OCR only), leading/trailing `:` dropped, number pieces joined, a bare decimal right of the weight = MEAS., `KGS 89.0000 CBM` in one piece → number after KGS | 2026-11-27 (job-07 p24, p16) |
 
 ### Forwarder forms that already have a dedicated reader (automatic, 2026-11-06)
