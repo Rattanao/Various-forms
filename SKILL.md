@@ -119,6 +119,13 @@ so the page is the root `index.html` (+ `.nojekyll`); keep `docs/index.html` ide
 `run-check-edi.bat` (asks SHED, writes `output/EDI-<date-time>.xlsx`), `requirements.txt`, `.gitignore`
 (input/, output/, tests/, *.xls, *.xlsx, *.pdf never go up).
 
+**job-10 (2026-11-30, SAWASDEE INCHEON 2613S from Ho Chi Minh, BKK):** 1 MF (31 B/Ls) + 1 ENTER PDF of 40 pages:
+ARRIVAL NOTICEs with red boxes, 5 scans with pen boxes, AGN / Handle Inter / Consol Link, Konoike, db group, Phoenix,
+DSV, Expeditors, SANKYU-THAI, Bugatti, Worldwide Logistics (4 p.), WIDE LOGISTICS (screenshot). Real points: Expeditors
+1101447 waits for a revised ENTER (19 PALLETS vs MF 1109 CARTON, MF DESC starts with STATIONERY, no container given);
+1000607 REEFER -18 without VENT in MF; 1101493 scan: only the package count is pen-marked → MEAS. counted as not
+declared (MF 60.000) — ask the user if a pen tick next to a number means "declared". OCR rows stay orange.
+
 **job-09 (2026-11-30, SAWASDEE INCHEON 2613S):** 2 MFs (CFS forwarder 53 B/Ls + CY 9) + 2 ENTER PDFs (Quality text 4 p.
 + bundle 40 p.: NIPPON EXPRESS, Heung-A notices + riders, AC Service, G3 Glogistics, scans incl. sideways Quality copies
 and a REVISED Gateway sheet, Gateway MARK&NO. sheets, Shipco). Real points: MF consignee missing its first letter, MF DESC cut
@@ -291,6 +298,19 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | Customer typed `Enter BL cargo movement 7 /cy` on the B/L (to Laos) | `CARGO MOVEMENT n` anywhere in ENTER text = ENTER movement → Laos rule compares it | 2026-11-30 (job-08 p10) |
 | MF CONSIGNEE = name + address (`ABC CO.,LTD. (street, town, MYANMAR) …`), ENTER name only | ENTER name that starts the MF consignee = match (note shows the address) | 2026-11-30 (job-08 p6) |
 | ENTER gives no MEAS. and MF MEAS. = 0.000 | match (nothing on either side) | 2026-11-30 (job-08 p1) |
+| **Konoike Asia** `ENTER MANIFEST DOCUMENT` (GROSS WEIGHT / MEASUREMENT / NO OF PACKAGES on label lines, then SHIPPING MARK + COMMODITY columns, red `STATUS : CY/CFS …`) | LETTER + profile `KONOIKE` (`min_hdr` 2) | 2026-11-30 (job-10 p9-11) |
+| **db group** `ENTER` sheet (2-column table label / value, label centred in a tall cell) | LETTER + profile `DB GROUP`, new mode **`cells`**: value lines (x ≥ `vx`) between the same two table rules as the label; no rules → groups split by gaps > 15pt | 2026-11-30 (job-10 p14) |
+| **Expeditors** `Please kindly amend manifest of mentioned B/L` (table CONSIGNEE NAME / SHIPPING MARK / NUMBER OF PACKAGES (S) / DESCRIPTION / TOTAL WEIGHT / TOTAL MEASURMENT + STATUS box) | profile `EXPEDITORS` (`cells`, vx 150). Red note `… REVISED EN` = customer will send a revised ENTER (PKG/DESC differ from MF) | 2026-11-30 (job-10 p23) |
+| **SANKYU-THAI** `Amendment Letter` (Marks / No of PKG's / Description of Goods / G/W & M3 ; `Total : 8 PALLETS / … KGS / … M3`, `STATUS :` + FreeText `CY/CY`, `CONTAINER NO. :`) | profile `SANKYU-THAI`; a FreeText next to a bare `STATUS :` label is the STATUS (any profile with a STATUS rx) | 2026-11-30 (job-10 p30) |
+| **Worldwide Logistics** `AMENDMENT OF MANIFEST` over several pages (`GROSS WT. =` / `CBM. =` only on the last goods page) | profile `WORLDWIDE LOGISTICS` + `rx_clear` (a page without the label clears the G.W. the letter reader guessed from `… ROLL/2,090.41 KGS`, so the next page fills it) | 2026-11-30 (job-10 p35-38) |
+| **Consol Link / AGN** sheet with a red FreeText **list of containers** beside ATTN | that FreeText was read as STATUS → STATUS made only of container numbers goes to the containers; STATUS = value after the page's `STATUS :` label. Red `Temp -18C` in the DESCRIPTION column = REEFER, removed from DESC | 2026-11-30 (job-10 p3, p13) |
+| DESC with a temperature instruction (`CONTAINER TO BE SET AT -18 DEGREES CELSIUS` in MF / `Temp -18C` in ENTER) | `_TEMP_TOK` removed from both sides; the rest equal = match (the temperature is checked in REEFER TEMP) | 2026-11-30 (job-10 p3) |
+| **DSV** (`WT & DIMS`) with MARKS running below `SHIPMENT NO:` | profile skips `SHIPMENT NO` / `COST CENTER` instead of stopping there; `_fix_dsv` rereads the whole Mark & Numbers column | 2026-11-30 (job-10 p21) |
+| ARRIVAL NOTICE: red box around the form's own `CY/CY` (Collect area) | the customer's STATUS (was ignored as template text) | 2026-11-30 (job-10 p6, 15-18, 39) |
+| ARRIVAL NOTICE: box edge touching the next number (G.W. box ends where `140.0000 CBM` starts) | a box counts for a number only when it covers ≥ 30 % of that number's width | 2026-11-30 (job-10 p6) |
+| ARRIVAL NOTICE: box around part of one word (`GOLD` of `BRAND/25KG/PR`) | word cut by character position, kept up to the separator (`/ - , ;`) | 2026-11-30 (job-10 p18) |
+| **Scanned ARRIVAL NOTICE with pen boxes** (blue/red pen drawn before scanning) | `ink_rects`: coloured ink pixels grouped (gaps ≤ 3px, pieces ≤ 4pt apart merged) = customer boxes, same rules as PDF red boxes; OCR words made from OCR lines; `handwritten()` drops OCR lines written in pen (`ENTER ✓ ลาก`, `TO: K.…`); OCR `11,827.600 KG` (no S) accepted; `. HQX2` = container count; one OCR line `… KGS 58.0000 CBM` split by character position to see which number is boxed | 2026-11-30 (job-10 p7, 19, 22, 24) |
+| Screenshot of a whole B/L cargo box pasted on a WIDE LOGISTICS letter | header crumbs (`Kind of packages…`, `ners or pkgs`, `& WEIGHT`, `Marks and numbers`, `01X20'DC`), container row and customer note `PICK UP D/O BKK` dropped; OCR `e` between digits = 0 | 2026-11-30 (job-10 p40) |
 | **Several MF and ENTER files in one job** (MF-CFS_FORWARDER.xls + MF_CY.xls ; two ENTER PDFs) | every `.xls/.xlsx` in input/ is an MF (merged, file by file in name order, MF order kept; GRAND TOTALs added); every other PDF is ENTER, joined into one bundle (console shows which page range came from which file; report page numbers = joined bundle). `--manifest a|b` / `--enter x|y` also work. Web page: several files per kind (ENTERs joined to ENTER.pdf before OCR) | 2026-11-30 (job-09) |
 | **AC Service & Transport** letter (Marks / Packages / Description / G.W. / Measurement) | LETTER + profile `AC SERVICE` | 2026-11-30 (job-09 p10) |
 | **G3 Glogistics** `AMENDMENT OF MANIFEST OF` (MARK / NO PACKAGES / DESCRIPTION OF GOODS ; `( WEIGHT : … KGS. / MENS : … CBM. )`) | LETTER + profile `G3 GLOGISTICS` | 2026-11-30 (job-09 p13) |

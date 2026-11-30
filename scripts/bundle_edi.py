@@ -388,6 +388,102 @@ def red_boxes(pg):
     return out
 
 
+_INK = {}
+
+
+def _ink_pixels(pg, dpi=72):
+    """จุดหมึกปากกาสีน้ำเงิน/แดงในภาพหน้า (พิกัดพิกเซลที่ dpi) — เก็บแคชต่อหน้า"""
+    key = (id(pg.parent), pg.number, dpi)
+    if key in _INK:
+        return _INK[key]
+    try:
+        pix = pg.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB)
+    except Exception:
+        return set()
+    W, H, n, s = pix.width, pix.height, pix.n, pix.samples
+    ink, dark = set(), set()
+    for y in range(H):
+        row = y * pix.stride
+        for x in range(W):
+            i = row + x * n
+            r, g, b = s[i], s[i + 1], s[i + 2]
+            if r < 110 and g < 110 and b < 110 and max(r, g, b) - min(r, g, b) < 30:
+                dark.add((x, y))                       # ตัวพิมพ์สีดำ
+                continue
+            # หมึกน้ำเงินจาง (80,80,140)–(140,140,180) ; ปากกาแดง/ชมพูจาง (240,190,200) — job-09 หน้าสแกน KR
+            if (b > r + 30 and b > g + 20) or (r > g + 35 and r > b + 25):
+                ink.add((x, y))
+    if len(_INK) > 50:
+        _INK.clear()
+    _INK[key] = ink
+    _INK[key + ('dark',)] = dark
+    return ink
+
+
+def handwritten(pg, l, dpi=72):
+    """บรรทัด OCR นี้เป็น "ลายมือปากกา" (ตัวหนังสือเป็นหมึกสี) ไม่ใช่ตัวพิมพ์ — ดูพื้นที่ด้านในของบรรทัด (ตัดขอบ 25%)
+       ที่เป็นหมึกสี ≥ 4% (ตัวพิมพ์สีดำในกรอบปากกา ด้านในแทบไม่มีหมึกสี) — VN 2026-11-30 หน้า 24 'ENTER ✓ ลาก'"""
+    ink = _ink_pixels(pg, dpi)
+    k = dpi / 72
+    x0, x1 = l['x'], l['x1']
+    y0, y1 = l['y'], l['y'] + 9
+    w, h = x1 - x0, y1 - y0
+    xs = range(int((x0 + w * .25) * k), int((x1 - w * .25) * k) + 1)
+    ys = range(int((y0 + h * .25) * k), int((y1 - h * .25) * k) + 1)
+    tot = max(len(xs) * len(ys), 1)
+    hit = [(x, y) for x in xs for y in ys if (x, y) in ink]
+    dk = _INK.get((id(pg.parent), pg.number, dpi, 'dark'), set())
+    # ตัวพิมพ์สีดำในกรอบปากกา (ขอบกรอบทับตัวอักษร — job-07 หน้า 1) : จุดดำมากกว่าจุดหมึกสี = ไม่ใช่ลายมือ
+    if sum((x, y) in dk for x in xs for y in ys) >= len(hit):
+        return False
+    # เส้นกรอบที่พาดผ่านบรรทัด = หมึกอยู่แค่ 1–2 แถว ; ลายมือ = หมึกกระจายหลายแถวและหลายคอลัมน์
+    return len(hit) / tot >= 0.04 and len({y for _, y in hit}) >= 3 and len({x for x, _ in hit}) >= 0.3 * len(xs)
+
+
+def ink_rects(pg, dpi=72):
+    """กรอบ/เส้นปากกาสีน้ำเงินหรือแดงที่อยู่ "ในภาพสแกน" (VN 2026-11-30 หน้า 7, 19, 22: ลูกค้าพิมพ์ ARRIVAL NOTICE
+       แล้วตีกรอบด้วยปากกา จากนั้นสแกน) — หาจุดหมึกสี แล้วรวมเป็นกลุ่มที่ติดกัน กลุ่มที่กว้าง ≥ 15pt สูง ≥ 6pt = กรอบหนึ่งอัน
+       (ลายมือเขียนก็เป็นกลุ่มด้วย แต่ไม่ครอบบรรทัดพิมพ์ จึงไม่มีผล) ; พิกัด 1 จุด = 1pt"""
+    ink = _ink_pixels(pg, dpi)
+    rects, seen = [], set()
+    k = 72 / dpi
+    for p in ink:
+        if p in seen:
+            continue
+        stack, x0, y0, x1, y1, cnt = [p], p[0], p[1], p[0], p[1], 0
+        seen.add(p)
+        while stack:
+            x, y = stack.pop()
+            cnt += 1
+            x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+            for dx in (-3, -2, -1, 0, 1, 2, 3):     # ช่องว่างเล็ก ๆ ในเส้นปากกา 3 จุด ยังนับว่าติดกัน
+                for dy in (-3, -2, -1, 0, 1, 2, 3):
+                    q = (x + dx, y + dy)
+                    if q in ink and q not in seen:
+                        seen.add(q)
+                        stack.append(q)
+        if cnt >= 8:
+            rects.append(pymupdf.Rect(x0 * k, y0 * k, (x1 + 1) * k, (y1 + 1) * k))
+    # เส้นกรอบที่ปากกาขาดเป็นช่วง ๆ (VN หน้า 22) → รวมชิ้นที่ทับ/ห่างกัน ≤ 4pt เป็นกรอบเดียว
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(rects)):
+            for j in range(i + 1, len(rects)):
+                a, b2 = rects[i], rects[j]
+                if a.x0 - 4 <= b2.x1 and b2.x0 - 4 <= a.x1 and a.y0 - 4 <= b2.y1 and b2.y0 - 4 <= a.y1:
+                    rects[i] = a | b2
+                    del rects[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    out = [r for r in rects if r.width >= 15 and r.height >= 6]
+    # เส้นใต้ปากกา (สูง < 6pt) ใต้คำสั้น ๆ ('AK' — job-07 หน้า 24) → ขยายขึ้นไปครอบตัวหนังสือเหนือเส้น แบบ mark_rects
+    out += [pymupdf.Rect(r.x0, r.y1 - 12, r.x1, r.y1 + 1) for r in rects if r.height < 6 and r.width >= 8]
+    return out
+
+
 def mark_rects(pg):
     """ทุกเครื่องหมายที่ลูกค้าใช้บอก "ส่วนที่ ENTER" (ผู้ใช้ 2026-11-27, SWDN 1002637): กรอบแดง + ป้ายสี (Highlight)
        + ขีดเส้นใต้ (Underline / Squiggly) — ทั้งแบบ annotation และแบบที่พิมพ์รวมเป็นเส้น/พื้นสีในหน้า"""
@@ -451,7 +547,9 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
     y_t = min(tots) if tots else y_sl + 230
     # น้ำหนัก = ตัวเลขติดหน่วย KGS ('25,040.000 KGS') — ไม่ใช่ '720 PKGS' ในช่องจำนวน (SAWASDEE MIMOSA 2611S หน้า 175)
     tol = 6 if gap_cut else 4            # ภาพสแกน (OCR) แถวเอียงได้ 4–5pt (SWDN 2026-11-27 หน้า 24)
-    kgs = next((l for l in body if abs(l['y'] - y_sl) < tol and re.search(r'KGS', l['t']) and not re.search(r'PKGS?\b', l['t'])), None)
+    # OCR อาจตกตัว S ('11,827.600 KG' — VN หน้า 7) — สแกนรับ 'KG' ด้วย
+    kgs = next((l for l in body if abs(l['y'] - y_sl) < tol and re.search(r'KGS' if not gap_cut else r'KGS|\d\s*KG\b', l['t'])
+                and not re.search(r'PKGS?\b', l['t'])), None)
     cbm = next((l for l in body if abs(l['y'] - y_sl) < tol and re.search(r'CBM', l['t'])), None)
     if gap_cut and not cbm and kgs:      # OCR อ่านคำ CBM ไม่ออก: ตัวเลขทศนิยมขวาของน้ำหนักในแถวเดียวกัน = MEAS.
         cbm = next((l for l in body if abs(l['y'] - y_sl) < tol and l['x'] > kgs['x1']
@@ -507,7 +605,10 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
             cargo = [l for l in cargo if l['y'] < cut]
     cont_line = lambda t: bool(CONT2_RE.search(t.upper())) and bool(
         re.match(r"^(?:R?\d{2}[A-Z]{0,3}'?)?\s*[A-Z]{3}[UJZ]\d{7}", nospace(t)))
-    noise = lambda t: bool(re.match(r"^(?:\d{2}'?[A-Z]*X\d+/?)+$", nospace(t))) or nospace(t).startswith('PARTICULARSFURNISHED') \
+    # จำนวนตู้ '40'HQX2' — OCR อาจอ่านเป็น '. HQX2' (ตกเลข) VN หน้า 7
+    noise = lambda t: bool(re.match(r"^(?:\d{2}'?[A-Z]*X\d+/?)+$", nospace(t))) \
+        or (gap_cut and bool(re.match(r"^\W*(?:\d{0,2}'?[A-Z]{0,3}X\d/?)+$", nospace(t)))) \
+        or nospace(t).startswith('PARTICULARSFURNISHED') \
         or nospace(t) in ("SAIDTOCONTAIN", "SHIPPER'SLOAD,COUNT&WEIGHT")
     marks, desc, typed = [], [], []
     box_of = lambda l: next((b for b in boxes or [] if b.x0 - 2 <= l['x'] and l['x1'] <= b.x1 + 2
@@ -552,6 +653,34 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
             out = [w for w in words if lo <= (w[0] + w[2]) / 2 and on_line(w) and y_sl + 3 < (w[1] + w[3]) / 2 < y_t
                    and any(b.x0 - 1 <= (w[0] + w[2]) / 2 <= b.x1 + 1 and b.y0 - 1 <= (w[1] + w[3]) / 2 <= b.y1 + 1
                            for b in bxs)]
+            # VN 2026-11-30 หน้า 18: กรอบครอบแค่ 'BRAND' ของคำ 'BRAND/25KG/PR' — จุดกลางคำอยู่นอกกรอบ → ตัดคำตามตำแหน่ง
+            # ตัวอักษร (ประมาณเท่ากันทุกตัว) เอาเฉพาะส่วนในกรอบ แล้วตัดที่ตัวคั่น ('/', '-', ',')
+            for w in words:
+                if w in out or not (lo <= (w[0] + w[2]) / 2 and on_line(w) and y_sl + 3 < (w[1] + w[3]) / 2 < y_t):
+                    continue
+                n = len(w[4])
+                cw = (w[2] - w[0]) / max(n, 1)
+                for b in bxs:
+                    if not (b.y0 - 1 <= (w[1] + w[3]) / 2 <= b.y1 + 1):
+                        continue
+                    ins = [i for i in range(n) if b.x0 - 1 <= w[0] + cw * (i + 0.5) <= b.x1 + 1]
+                    if len(ins) < 2:
+                        continue
+                    part = w[4][ins[0]:ins[-1] + 1]
+                    SEP = '/-,;'
+                    if len(ins) >= 0.7 * n:              # คำเกือบทั้งคำอยู่ในกรอบ (ตำแหน่งตัวอักษรเป็นค่าประมาณ — OCR)
+                        out.append(w)
+                        break
+                    if ins[-1] < n - 1 and w[4][ins[-1] + 1] not in SEP:     # ตัดกลางคำท้าย → ถอยไปตัวคั่นสุดท้าย
+                        k = max(part.rfind(c) for c in SEP)
+                        part = part[:k] if k > 0 else ''
+                    if ins[0] > 0 and w[4][ins[0] - 1] not in SEP:           # ตัดกลางคำหน้า → เริ่มหลังตัวคั่นแรก
+                        ks = [part.find(c) for c in SEP if part.find(c) >= 0]
+                        part = part[min(ks) + 1:] if ks else ''
+                    part = part.strip(SEP + ' ')
+                    if len(re.sub(r'[^A-Za-z0-9]', '', part)) >= 2:
+                        out.append((w[0] + cw * ins[0], w[1], w[0] + cw * (ins[-1] + 1), w[3], part))
+                    break
             return [w[4] for w in sorted(out, key=lambda w: (round(w[1] / 3), w[0]))]
         dl = [l for l in cargo if x_sl - 10 <= l['x'] < x_gw and l['t'] in desc]
         ml = [l for l in cargo if l['x'] < x_sl - 10 and l['t'] in marks]
@@ -567,9 +696,19 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
     # กฎผู้ใช้ (2026-11-27, SWDN 1100797): กรอบแดงครอบช่องตัวเลข (จำนวน / G.W. / MEAS.) = ลูกค้าแจ้งเฉพาะช่องในกรอบ —
     # ช่องตัวเลขที่ไม่อยู่ในกรอบ "ไม่ได้ใส่ข้อมูลนั้น" → ไม่ตรวจ (ตีกรอบแค่ Gross weight → MEAS. ไม่ตรวจ)
     # (2026-11-27 SWDN 1002637: ป้ายสี / ขีดเส้นใต้ นับเหมือนกรอบ และทับแค่บางส่วนของบรรทัดก็นับ — '1 FLEXIBAG,')
+    # VN 2026-11-30 หน้า 6: ขอบขวากรอบ G.W. (x 508.7) แตะต้นตัวเลข MEAS. (x 508) — ต้องทับจริง ≥ 30% ของความกว้างบรรทัด
     _ovl = lambda l: any(b.x0 - 2 < l['x1'] and l['x'] < b.x1 + 2 and b.y0 - 3 <= l['y'] + 4 <= b.y1 + 3
+                         and min(l['x1'], b.x1) - max(l['x'], b.x0) >= 0.3 * max(l['x1'] - l['x'], 1)
                          for b in boxes or [])
     _num = {'pkgs': pkl, 'gw': kgs, 'meas': cbm}
+    if cbm is not None and cbm is kgs:
+        # OCR อ่าน G.W. กับ MEAS. เป็นบรรทัดเดียว ('16,632.000 KGS 58.0000 CBM' — VN หน้า 19) → แบ่งบรรทัดตามตำแหน่งตัวอักษร
+        _t = kgs['t']
+        _mm = re.search(r'KGS?\W*([\d,]+\.?\d*)', _t)
+        if _mm:
+            _xs = kgs['x'] + (kgs['x1'] - kgs['x']) * _mm.start(1) / max(len(_t), 1)
+            _num['gw'] = dict(kgs, x1=_xs - 2)
+            _num['meas'] = dict(kgs, x=_xs)
     _in = {k for k, l in _num.items() if l is not None and (box_of(l) or _ovl(l))}
     cargo_marked = bool(_in or bd or bm)
     if cargo_marked:
@@ -588,9 +727,12 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
 
     # STATUS ที่ลูกค้าพิมพ์เพิ่ม (ทั้งข้อความแบนราบบนหน้า และ FreeText annotation)
     for l in body:
-        if l['y'] >= y_t - 1 or l['y'] <= y_sl + 3:
-            if is_status_line(l['t']) and l['t'] != 'CY/CY':
-                typed.append(l['t'])
+        if (l['y'] >= y_t - 1 or l['y'] <= y_sl + 3) and is_status_line(l['t']) and l['t'] != 'CY/CY':
+            typed.append(l['t'])
+        # VN 2026-11-30: 'CY/CY' ที่ฟอร์มพิมพ์ไว้ช่อง Collect — ลูกค้าตีกรอบ/ป้ายสี = ลูกค้าแจ้ง STATUS นี้
+        elif re.fullmatch(r'(?:CY|CFS|FCL|LCL)\s*/\s*(?:CY|CFS|FCL|LCL)', l['t'].strip(), re.I) \
+                and (box_of(l) is not None or _ovl0(l)) and l['t'].strip() not in typed:
+            typed.append(l['t'].strip())
     labelled = _apply_labelled_annots(rec, annots, lc, ln)
     for a in annots:
         if a['t'] in labelled:
@@ -886,6 +1028,43 @@ def _label_value(lines, pat):
 # แต่ละบรรทัดใต้หัวตารางลงคอลัมน์ตาม "จุดกึ่งกลาง" ของบรรทัด เทียบกับเส้นแบ่งกึ่งกลางระหว่างหัวคอลัมน์ที่ติดกัน
 # (หัวคอลัมน์มักพิมพ์กึ่งกลางช่อง ส่วนข้อมูลชิดซ้าย — ใช้ x ซ้ายตรง ๆ จะตกผิดช่อง)
 FORM_PROFILES = [
+    # ── SAWASDEE INCHEON 2613S จากโฮจิมินห์ (VN, 2026-11-30) ──
+    # Konoike Asia 'ENTER MANIFEST DOCUMENT': 'GROSS WEIGHT 17,907.38 KGS' / 'MEASUREMENT 25.000 CBM' /
+    # 'NO OF PACKAGES 998 CARTONS' แล้วหัว SHIPPING MARK (ซ้าย) / COMMODITY (ขวา) ; STATUS สีแดง 'STATUS : CY/CFS …'
+    {'name': 'KONOIKE', 'sig': r'KONOIKE\s+ASIA|ENTER\s+MANIFEST\s+DOCUMENT',
+     'hdr': {'SHIPPING MARK': 'MARKS', 'COMMODITY': 'DESC'}, 'min_hdr': 2,
+     'rx': {'GW': r'^GROSS\s*WEIGHT\s+([\d,]+\.?\d*)', 'MEAS': r'^MEASUREMENT\s+([\d,]+\.?\d*)',
+            'PKG': r'^NO\.?\s*OF\s*PACKAGES?\s+(\d[\d,]*\s+[A-Z]+)', 'CONS': r'^CONSIGNEE\s+(.+)$',
+            'STATUS': r'STATUS\s*:\s*(.+)$'},
+     'stop': r'^(\*\*|BEST\s+RE|ISSUE\s*:)'},
+    # db group 'ENTER' — ตาราง 2 ช่อง ป้าย (ซ้าย) / ค่า (ขวา x ≥ 190) ; ป้ายอยู่กลางแนวตั้งของช่อง → แบ่งแถวด้วยเส้นตาราง
+    {'name': 'DB GROUP', 'sig': r'D\.B\.\s*GROUP\s*\(THAILAND\)',
+     'cells': {'CONS': r'^CONSIGNEE\s*NAME', 'STATUS': r'^STATUS\s*:', 'PKG': r'^NUMBER\s*OF\s*PACKAGE',
+               'GW': r'^GROSS\s*WEIGHT', 'MEAS': r'^MEASUREMENT', 'MARKS': r'^MARKS\s*AND\s*NUMBERS',
+               'DESC': r'^CARGO\s*DESCRIPTION', 'CONT': r'^CONTAINER\s*NO'},
+     'vx': 190, 'hdr': {}, 'stop': r'^$'},
+    # Expeditors — ตาราง CONSIGNEE NAME / SHIPPING MARK / NUMBER OF PACKAGES (S) / DESCRIPTION / TOTAL WEIGHT /
+    # TOTAL MEASURMENT (ค่า x ≥ 260) ; กล่อง STATUS: ภาษาไทยสีแดงใต้ตาราง
+    {'name': 'EXPEDITORS', 'sig': r'Please kindly amend manifest of mentioned B/L|Expeditors\s*\(Thailand\)',
+     'cells': {'CONS': r'^CONSIGNEE\s*NAME', 'MARKS': r'^SHIPPING\s*MARK', 'PKG': r'^NUMBER\s*OF\s*PACKAGES?',
+               'DESC': r'^DESCRIPTION', 'GW': r'^TOTAL\s*WEIGHT', 'MEAS': r'^TOTAL\s*MEASU?R', 'STATUS': r'^STATUS\s*:'},
+     'vx': 150, 'hdr': {}, 'stop': r'^$'},        # ค่าในกล่อง STATUS เริ่ม x 175
+    # SANKYU-THAI 'Amendment Letter' — ตาราง Marks / No of PKG's / Description of Goods / G/W & M3 ; ใต้ตาราง
+    # 'Total : 8 PALLETS / 2,945.7800 KGS / 12.0000 M3', 'STATUS : CY/CY' (FreeText), 'CONTAINER NO. : 20GP …'
+    {'name': 'SANKYU-THAI', 'sig': r'SANKYU-THAI',
+     'hdr': {'Marks': 'MARKS', "No of PKG's": 'PKG', 'Description of Goods': 'DESC'},
+     'rx': {'PKG': r'^Total\s*:\s*(\d[\d,]*\s+[A-Z]+)', 'GW': r'^Total\s*:.*?([\d,]+\.\d+)\s*KGS',
+            'MEAS': r'^Total\s*:.*?([\d,]+\.\d+)\s*M3', 'CONS': r'^Consignee\s*:\s*(.+)$',
+            'STATUS': r'^STATUS\s*:\s*(.+)$', 'CONT': r'^CONTAINER\s*NO\.?\s*:\s*(.+)$'},
+     'skip': r'^[\d,]+\.\d+\s*(KGS|M3)$', 'stop': r'^(Original|Total|STATUS)'},
+    # Worldwide Logistics 'AMENDMENT OF MANIFEST' (หลายหน้า) — MARKS AND NOS. / NO.OF P'KGS / DESCRIPTION OF GOODS ;
+    # 'GROSS WT. = … KGS.' / 'CBM. = …' ท้ายหน้าสุดท้าย ('… ROLL/2,090.41 KGS' ในรายละเอียดไม่ใช่ G.W.)
+    {'name': 'WORLDWIDE LOGISTICS', 'sig': r'Worldwide\s+Logistics\s+\(Thailand\)',
+     'hdr': {'MARKS AND NOS.': 'MARKS', "NO.OF P'KGS": 'PKG', 'DESCRIPTION OF GOODS': 'DESC'},
+     'rx': {'GW': r'GROSS\s*WT\.?\s*=\s*([\d,]+\.?\d*)', 'MEAS': r'CBM\.?\s*=\s*([\d,]+\.?\d*)',
+            'CONS': r'^CNEE\s*:?\s*:?\s*(.+)$', 'STATUS': r'STATUS\s*:\s*(.+)$'},
+     'rx_clear': ('GW', 'MEAS'),
+     'stop': r'^(GROSS\s*WT|CBM\.?\s*=|CNEE|WE HEREBY)'},
     # ── SAWASDEE INCHEON 2613S (SWIC, 2026-11-30) ──
     # AC Service & Transport: ตาราง Marks / Packages / Description / G.W. / Measurement ('1,174.60 KGM' '20.000 CBM')
     {'name': 'AC SERVICE', 'sig': r'AC\s+Service\s+&\s+Transport',
@@ -925,7 +1104,8 @@ FORM_PROFILES = [
     {'name': 'DSV WT&DIMS', 'sig': r'WT\s*&\s*DIMS',
      'hdr': {'Mark & Numbers': 'MARKS', 'PKGS TYPE': 'PKG', 'DESCRIPTION OF GOODS': 'DESC', 'WT & DIMS': 'GW'},
      'xcuts': [(160, 'MARKS'), (232, 'PKG'), (445, 'DESC'), (1e9, 'GW')],
-     'stop': r'^(SHIPMENT\s*NO|COST\s*CENTER|DSV\s+Standard)'},
+     # VN 2026-11-30 หน้า 21: MARKS ยาวลงไปต่ำกว่า 'SHIPMENT NO:' ของคอลัมน์รายละเอียด → ข้ามบรรทัดนั้น ไม่หยุดอ่าน
+     'skip': r'^(SHIPMENT\s*NO|COST\s*CENTER)', 'stop': r'^(DSV\s+Standard|All\s+services)'},
     # MJ LOGISTICS 'Enter BL': ป้ายแล้วค่าอยู่บรรทัดถัดไป (Shipping Mark: / No. & Kind of Container / Packages : /
     # Description of Goods: / Gross Weight: / CBM: / Status:) — 2 คอลัมน์ (ขวา x ≥ 380: BL No. / Container No.)
     {'name': 'MJ LOGISTICS', 'sig': r'MJ\s+LOGISTICS',
@@ -1086,6 +1266,10 @@ def _apply_rx(pf, rec, body):
     for k, pat in pf.get('rx', {}).items():
         v = next((m.group(1).strip() for r in rows for m in [re.search(pat, r, re.I)] if m), None)
         if not v:
+            # ป้ายนี้ไม่อยู่ในหน้านี้ — ค่าที่ตัวอ่านจดหมายทั่วไปเดาไว้ (เช่น '… ROLL/2,090.41 KGS' ในรายละเอียด) ไม่ใช่ค่าจริง
+            # ล้างทิ้งให้หน้าถัดไปของ B/L เดียวกันเติม (Worldwide Logistics, VN 2026-11-30)
+            if k in pf.get('rx_clear', ()):
+                rec['gw' if k == 'GW' else 'meas'] = None
             continue
         if k in ('GW', 'MEAS'):
             rec['gw' if k == 'GW' else 'meas'] = be.num(v)
@@ -1105,6 +1289,11 @@ def _apply_rx(pf, rec, body):
             c = conts_in(v)
             if c:
                 rec['cont'] = ';'.join(c)
+
+
+def _e0(t):
+    """OCR อ่านเลข 0 เป็น 'e' ในรหัสที่มีตัวเลข ('ABC1234567e1', 'INV2611-1e4F') → 0"""
+    return re.sub(r'(?<=\d)[eo](?=\d)', '0', t)
 
 
 def _apply_img_table(rec, body):
@@ -1128,7 +1317,11 @@ def _apply_img_table(rec, body):
     pk = next((m for l in mid for m in [_OCR_PKG_RE.search(l['t'])] if m), None)
     if pk:
         rec['pkgs'], rec['pkgtype'] = split_pkg(f'{pk.group(1)} {pk.group(2)}')
-    desc = [l['t'] for l in mid if not re.search(r"SHIPPER|SAID\s*TO|AID\s*TO|^INV\s*NO|\bOF\s*$|COUNT", l['t'], re.I)
+    # VN 2026-11-30 หน้า 40 (ภาพ ARRIVAL NOTICE ทั้งช่องสินค้า): หัวช่องเล็ก ('Kind of packages description of goods',
+    # 'NO of contai ners or pkgs'), '& WEIGHT', โน้ตลูกค้า 'PICK UP D/O BKK', ช่องจำนวนที่ OCR อ่านเลขผิด ('1k PALLET')
+    _dhdr = re.compile(r"SHIPPER|SAID\s*TO|AID\s*TO|^INV\s*NO|\bOF\s*$|COUNT|KIND\s*OF\s*PACK|CONTAI\s*$|NERS\s*OR|"
+                       r"^\W*&?\s*WEIGHT\s*$|PICK\s*UP|^\W*\S{1,3}\s+(?:PALLETS?|CARTONS?|CTNS?|PACKAGES?|PKGS?|CASES?|BAGS?)\s*$", re.I)
+    desc = [_e0(l['t']).lstrip(': ') for l in mid if not _dhdr.search(l['t'])
             and not _OCR_PKG_RE.match(l['t']) and len(re.sub(r'[^A-Z0-9]', '', l['t'].upper())) >= 3]
     if desc:
         rec['desc'] = ' '.join(desc)
@@ -1136,6 +1329,9 @@ def _apply_img_table(rec, body):
     for l in left:
         if re.match(r'^\s*//|CONTAINER\s*NO', l['t'], re.I):
             break
+        if CONT2_RE.search(l['t'].upper()) or re.search(r'SEAL\s*NO|MAR\w*\s*AND|RUNBER|NUMBER', l['t'], re.I) \
+                or re.fullmatch(r"[0-9EOLI]{1,2}X[0-9EOLI]{1,2}\W*(?:DC|GP|HC|HQ)", nospace(l['t']).upper()):
+            continue                    # แถวตู้ 'HALU… 404486 COC' / หัว 'Marks and numbers' / '01X20'DC'
         if re.search(r'MAR?[KH]S?\s*AN|NUMBE', l['t'], re.I) or re.fullmatch(r"\S*[GH][PQ]?X\d+(?:,\s*\S*X\d+)*", nospace(l['t'])) \
                 or re.fullmatch(r'\S{0,4}\s*(?:PALLETS?|CARTONS?|CTNS?|PACKAGES?|PKGS?|CASES?|BAGS?|DRUMS?|ROLLS?)',
                                 l['t'].strip(), re.I):
@@ -1181,6 +1377,84 @@ def _apply_blocks(pf, rec, body):
             rec['pkgs'], rec['pkgtype'] = split_pkg(f'{m.group(1)} {m.group(2)}')
     for k, f in (('GW', 'gw'), ('MEAS', 'meas')):
         n = next((m.group(0) for t in got.get(k, []) for m in [re.search(r'[\d,]+(?:\.\d+)?', t)] if m), None)
+        if n:
+            rec[f] = be.num(n)
+    if got.get('STATUS'):
+        rec['status_raw'] = clean_status([' '.join(got['STATUS'])])
+    if got.get('CONT'):
+        c = conts_in(*got['CONT'])
+        if c:
+            rec['cont'] = ';'.join(c)
+    return bool(got)
+
+
+CUR_DOC = [None]              # เอกสาร ENTER ที่กำลังอ่าน (โปรไฟล์ 'cells' ใช้เส้นตารางของหน้า)
+
+
+def _hrules(page_no):
+    """ตำแหน่ง y ของเส้นแนวนอนยาว (เส้นตาราง) ในหน้า"""
+    doc = CUR_DOC[0]
+    if doc is None or not page_no:
+        return []
+    ys = []
+    try:
+        for dr in doc[page_no - 1].get_drawings():
+            for it in dr.get('items') or []:
+                if it[0] == 'l' and abs(it[1].y - it[2].y) < 1 and abs(it[1].x - it[2].x) > 80:
+                    ys.append(it[1].y)
+                elif it[0] == 're' and it[1].width > 80:
+                    r = it[1]
+                    ys += [r.y0, r.y1] if r.height > 2 else [(r.y0 + r.y1) / 2]
+    except Exception:
+        return []
+    return sorted(set(round(y, 1) for y in ys))
+
+
+def _apply_cells(pf, rec, body):
+    """ตาราง 2 ช่อง 'ป้าย | ค่า' (db group, Expeditors — VN 2026-11-30): ป้ายอยู่ซ้าย (x < vx) กลางแนวตั้งของช่อง,
+       ค่าหลายบรรทัดอยู่ขวา — ค่าของป้าย = บรรทัดขวาที่อยู่ระหว่างเส้นตารางเส้นเดียวกับป้าย
+       (ไม่มีเส้นตาราง: แบ่งกลุ่มบรรทัดขวาด้วยช่องว่าง > 15pt แล้วใช้กลุ่มที่คร่อมแนวป้าย) ; ค่าที่พิมพ์ต่อท้ายป้ายในบรรทัดเดียวกันก็นับ"""
+    vx = pf.get('vx', 190)
+    hr = _hrules((rec.get('pages') or [None])[0])
+    labs = [(k, l) for l in body if l['x'] < vx for k, rx in pf['cells'].items() if re.match(rx, l['t'].strip(), re.I)]
+    vals = sorted((l for l in body if l['x'] >= vx), key=lambda l: (l['y'], l['x']))
+    groups, cur = [], []
+    for l in vals:
+        if cur and l['y'] - cur[-1]['y'] > 15:
+            groups.append(cur)
+            cur = []
+        cur.append(l)
+    if cur:
+        groups.append(cur)
+    got = {}
+    for k, lab in labs:
+        cy = lab['y'] + 4
+        out = []
+        after = re.sub(pf['cells'][k], '', lab['t'].strip(), flags=re.I).strip(' :')
+        if after:
+            out.append(after)
+        up = max((y for y in hr if y < cy - 1), default=None)
+        dn = min((y for y in hr if y > cy + 1), default=None)
+        if up is not None and dn is not None and dn - up < 300:
+            out += [l['t'].strip() for l in vals if up < l['y'] + 4 < dn]
+        else:
+            g = next((g for g in groups if g[0]['y'] - 6 <= lab['y'] <= g[-1]['y'] + 6), None)
+            if g:
+                out += [l['t'].strip() for l in g]
+        if out:
+            got.setdefault(k, out)
+    if got.get('CONS'):
+        rec['cons'] = company_name(got['CONS'])
+    if got.get('MARKS'):
+        rec['marks'] = ' '.join(got['MARKS'])
+    if got.get('DESC'):
+        rec['desc'] = ' '.join(got['DESC'])
+    if got.get('PKG'):
+        m = re.search(r'([\d,]+)\s*([A-Z()\']+[A-Z()])', ' '.join(got['PKG']), re.I)
+        if m:
+            rec['pkgs'], rec['pkgtype'] = split_pkg(f'{m.group(1)} {m.group(2)}')
+    for k, f in (('GW', 'gw'), ('MEAS', 'meas')):
+        n = next((m.group(0) for t in got.get(k, []) for m in [re.search(r'\d[\d,]*(?:\.\d+)?', t)] if m), None)
         if n:
             rec[f] = be.num(n)
     if got.get('STATUS'):
@@ -1277,6 +1551,11 @@ def apply_profile(rec, lines, annots):
             rec['combined_text'] = False
             rec['profile'] = pf['name']
         return rec
+    if pf.get('cells'):
+        if _apply_cells(pf, rec, body):
+            rec['combined_text'] = False
+            rec['profile'] = pf['name']
+        return rec
     if pf.get('mode') == 'spaced':
         if _apply_spaced(pf, rec, body):
             rec['combined_text'] = False
@@ -1351,6 +1630,13 @@ def apply_profile(rec, lines, annots):
         parts.setdefault(k, []).append(t)
     _assign_parts(rec, parts)
     _apply_rx(pf, rec, body)
+    # ค่า STATUS ที่ลูกค้าพิมพ์เป็น FreeText ข้างป้าย 'STATUS :' (SANKYU-THAI, VN 2026-11-30) — body ตัด annotation ออกไปแล้ว
+    if 'STATUS' in pf.get('rx', {}) and not rec.get('status_raw'):
+        sl = next((l for l in body if re.fullmatch(r'STATUS\s*:?', l['t'].strip(), re.I)), None)
+        if sl:
+            st = [p for a in annots if abs(a['rect'].y0 - sl['y']) < 10 and a['rect'].x0 > sl['x'] for p in a['lines']]
+            if st:
+                rec['status_raw'] = clean_status(st)
     rec['combined_text'] = False
     rec['profile'] = pf['name']
     return rec
@@ -1685,6 +1971,7 @@ def _revised_markno(ol, p, L, kinds, ENT):
 def parse_enter_bundle(path, bl_re, man_bls=()):
     IMG_OCR_PAGES.clear()                 # ทุกงานเริ่มใหม่ (หน้าเว็บรันหลายไฟล์ในหน้าเดียว)
     doc = pymupdf.open(path)
+    CUR_DOC[0] = doc
     kinds, L, A = [], [], []
     garbled = set()                       # หน้าที่ชั้นข้อความเป็น OCR ของเครื่องสแกน (เลข B/L มี '■')
     for i in range(doc.page_count):
@@ -1737,6 +2024,29 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
         ls, an = L[p - 1], A[p - 1]
         if kind.startswith('SHARED'):
             recs, _ = parse_shared(doc, pages, bl_re, man_bls)
+            # VN 2026-11-30 หน้า 13 (Consol Link/AGN): FreeText สีแดงเป็น "รายการเลขตู้" ข้างป้าย ATTN แต่ตัวอ่านเดิมเอาไปเป็น
+            # STATUS — STATUS ที่มีแต่เลขตู้ = ไม่ใช่ STATUS ; ใช้ค่าหลังป้าย 'STATUS :' ของหน้านั้นแทน (เลขตู้เข้าช่องตู้)
+            for r in recs.values():
+                st = r.get('status_raw') or ''
+                if st and conts_in(st) and not re.sub(r'[A-Z]{3}[UJZ]\d{7}|\(.*?\)|[=\s]', '', st.upper()):
+                    r['cont'] = ';'.join(dict.fromkeys([c for c in (r.get('cont') or '').split(';') if c] + conts_in(st)))
+                    r['status_raw'] = ''
+                    for q in r.get('pages') or []:
+                        sl = next((l for l in L[q - 1] if re.fullmatch(r'STATUS\s*:?', l['t'].strip(), re.I)), None)
+                        if sl:
+                            v = ' '.join(o['t'] for o in sorted(L[q - 1], key=lambda o: o['x'])
+                                         if abs(o['y'] - sl['y']) < 4 and o['x'] > sl['x'] + 5 and o['t'].strip(' :'))
+                            if v.strip(' :'):
+                                r['status_raw'] = clean_status([v.strip(' :')])
+                                break
+            # AGN 'Temp -18C' สีแดง (FreeText) ในคอลัมน์ DESCRIPTION = คำสั่ง REEFER ของลูกค้า ไม่ใช่รายละเอียดสินค้า (VN หน้า 3)
+            for r in recs.values():
+                for q in r.get('pages') or []:
+                    for a in A[q - 1]:
+                        if REEFER_RE.search(a['t']) or re.search(r'TEMP\w*\s*[:=]?\s*[-+]?\s*\d', a['t'], re.I):
+                            if a['t'] in (r.get('desc') or ''):
+                                r['desc'] = re.sub(r'\s+', ' ', r['desc'].replace(a['t'], ' ')).strip()
+                            r['reefer'] = r.get('reefer') or find_reefer(a['t']) or ''
             if kind == 'SHARED_DSV':
                 _fix_dsv(recs, doc)
                 # ตัวอ่าน DSV เดิมอ่านจำนวน/น้ำหนักไม่ได้ (รุ่น 'WT & DIMS' บางแบบ — KUS 2026-11-30) → ใช้โปรไฟล์ของหน้านั้นแทน
@@ -1996,7 +2306,18 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
             if any("SHIPPER'S LOAD" in l['t'].upper() for l in ol):
                 # ARRIVAL NOTICE สแกน: ใช้ตัวอ่าน BLFORM ตัวเดียวกับหน้าที่มีข้อความ (OCR มีพิกัดครบ)
                 # — ใช้เมื่ออ่านจำนวนหีบห่อและน้ำหนักได้ (ภาพเอียงจะอ่านคอลัมน์ไม่ได้ → ใช้ตัวอ่าน OCR เดิม)
-                rb = parse_blform(_ocr_blform_lines(ol, bl), A[p - 1], p, gap_cut=True).get(bl)
+                _bl_l = _ocr_blform_lines(ol, bl)
+                # ลายมือปากกา ไม่ใช่ข้อความพิมพ์ — แต่ตัวพิมพ์สีแดงที่อ่านเป็น STATUS ได้ ('CY/CY' job-07 หน้า 1) เก็บไว้
+                _bl_l = [l for l in _bl_l if not handwritten(doc[p - 1], l) or is_status_line(l['t'])
+                         or re.fullmatch(r'(?:CY|CFS|FCL|LCL)\s*/\s*(?:CY|CFS|FCL|LCL)', l['t'].strip(), re.I)]
+                # VN 2026-11-30: กรอบปากกาในภาพสแกน = เครื่องหมายของลูกค้าแบบเดียวกับกรอบแดงบน PDF ; คำ (สำหรับกรอบที่ครอบ
+                # บางส่วนของบรรทัด) แบ่งจากบรรทัด OCR ตามสัดส่วนตัวอักษร
+                _words = []
+                for _l in _bl_l:
+                    _cw = (_l['x1'] - _l['x']) / max(len(_l['t']), 1)
+                    for _m in re.finditer(r'\S+', _l['t']):
+                        _words.append((_l['x'] + _cw * _m.start(), _l['y'], _l['x'] + _cw * _m.end(), _l['y'] + 8, _m.group(0)))
+                rb = parse_blform(_bl_l, A[p - 1], p, gap_cut=True, boxes=ink_rects(doc[p - 1]), words=_words).get(bl)
                 if rb and rb.get('gw'):         # อ่านคอลัมน์น้ำหนักได้ = จับแนวฟอร์มได้ (จำนวนหีบห่ออาจว่างถ้าเลขเลอะ)
                     for k, v in r.items():      # ช่องที่ BLFORM ว่าง (เช่น STATUS CY/CY ที่พิมพ์บนฟอร์ม) เติมจากตัวอ่านเดิม
                         if k != 'pages' and v not in (None, '') and rb.get(k) in (None, ''):
@@ -2356,6 +2677,20 @@ def _fix_dsv(recs, doc):
         rec['desc'] = re.sub(r"\s*[A-Z]{3}[UJZ]\d{7}\s*\(\d{2}[A-Z]{0,2}\)", '', rec['desc']).strip()
         # เลขอ้างอิงภายในของ DSV ท้ายช่องสินค้า ไม่ใช่รายละเอียดสินค้า (SAWASDEE VEGA 2614S)
         rec['desc'] = re.sub(r"\s*\b(?:SHIPMENT\s*NO|COST\s*CENTER)\s*:\s*\S+", '', rec['desc'], flags=re.I).strip()
+        # MARKS ยาวลงไปต่ำกว่าบรรทัดสุดท้ายของรายละเอียด (หลายชุด '(C/ORDER NO: …)') — ตัวอ่านเดิมหยุดเร็ว
+        # → อ่านคอลัมน์ 'Mark & Numbers' ใหม่ทั้งคอลัมน์ จนถึง 'DSV Standard Terms' (VN 2026-11-30 หน้า 21)
+        if len(rec['pages']) == 1:
+            ls = page_lines(doc[rec['pages'][0] - 1])
+            h = next((l for l in ls if re.fullmatch(r'Mark\s*&\s*Numbers', l['t'].strip(), re.I)), None)
+            pk = next((l for l in ls if h and abs(l['y'] - h['y']) < 4 and re.match(r'PKGS', l['t'].strip(), re.I)), None)
+            if h and pk:
+                end = min((l['y'] for l in ls if l['y'] > h['y'] and re.match(r'DSV\s+Standard', l['t'], re.I)), default=1e9)
+                col = [l['t'].strip() for l in sorted(ls, key=lambda l: (l['y'], l['x']))
+                       if h['y'] + 3 < l['y'] < end - 2 and l['x'] < pk['x'] - 5]
+                _a = lambda t: re.sub(r'[^A-Z0-9]', '', (t or '').upper())
+                # ใช้เมื่อ "ต่อยาว" จากค่าเดิมเท่านั้น (job-01: บรรทัด 'ABC MOTOR 1,600 BALE(S)' ปนช่องจำนวน — ไม่แทน)
+                if col and len(_a(' '.join(col))) > len(_a(rec.get('marks'))) and _a(' '.join(col)).startswith(_a(rec.get('marks'))):
+                    rec['marks'] = ' '.join(col)
 
 
 # ═══════════════ กฎของ ENTER ชุดรวมก่อนเทียบ ═══════════════
@@ -2392,6 +2727,9 @@ _DG_TOK = (r"\bUN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS\s*:?\s*\d(?:\.\d)?(?:\
            r"|\bCL\.?\s?\d(?:\.\d)?\b|\b\d(?:\.\d)?\s*/\s*\d{4}\b")
 # ประโยค transit ท้าย DESC ('IN TRANSIT SHIPMENT FROM … TO MYANMAR …') — ตรวจในช่อง TRANSIT แล้ว
 _TR_TOK = r"\b(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT)\b.*$"
+# คำสั่งอุณหภูมิตู้เย็นใน DESC — ตรวจในช่อง REEFER TEMP แล้ว
+_TEMP_TOK = (r"(?:(?:CONTAINER\s+)?TO\s+BE\s+SET\s+AT|TEMP(?:ERATURE)?\.?\s*[:=]?|SET\s+AT)\s*(?:MINUS|-|\+)?\s*\d+(?:\.\d+)?"
+             r"\s*(?:DEG(?:REES?)?\.?|°|')?\s*(?:C(?:ELSIUS)?)?\b")
 
 
 def apply_bundle_rules(MAN, ENT):
@@ -2467,6 +2805,12 @@ def apply_bundle_rules(MAN, ENT):
         if e.get('status_raw'):
             e['status_raw'] = fix_thai_garble(e['status_raw'].replace('ตุ้', 'ตู้'))
         m = MAN.get(bl)
+        # ข้อความอุณหภูมิใน DESC ('CONTAINER TO BE SET AT -18 DEGREES CELSIUS' ใน MF / 'Temp -18C' ใน ENTER) ตรวจในช่อง
+        # REEFER TEMP แล้ว — ตัดออกทั้ง 2 ฝั่งก่อนเทียบ DESC ; ที่เหลือเท่ากัน = ตรง (VN 2026-11-30 AGN หน้า 3)
+        if m and e.get('desc') and m.get('desc') and be.same_detail(e['desc'], m['desc']) is False:
+            _tt = lambda s: _an(re.sub(_TEMP_TOK, ' ', str(s), flags=re.I))
+            if _tt(e['desc']) and _tt(e['desc']) == _tt(m['desc']):
+                e['desc'] = m['desc']
         # กฎผู้ใช้ (2026-11-03): MANIFEST '<ข้อความ> *AS PER ATTACHED SHEET*' — ถ้าทุกตัวอักษรก่อนคำนั้นตรงกับ
         # ต้นข้อความ ENTER (ไม่นับช่องว่าง/เครื่องหมาย) ถือว่าตรง ส่วนที่เหลือของ ENTER อยู่ใน ATTACHED SHEET
         for k in ('marks', 'desc') if m else ():
