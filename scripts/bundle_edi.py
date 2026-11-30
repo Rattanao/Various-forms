@@ -338,8 +338,9 @@ def page_kind(pg, lines):
     for kind, test in FORWARDER_PAGES:
         if test(ns, lines):
             return kind
-    if 'ATTACHEDRIDER' in ns and "SHIPPER'SLOAD" not in ns:
-        return 'RIDER'
+    if 'ATTACHEDRIDER' in ns and ("SHIPPER'SLOAD" not in ns or
+                                   ('ARRIVALNOTICE' not in ns and 'PORTOFLOADING' not in ns and 'B/LNO:' in ns)):
+        return 'RIDER'                   # ใบแนบที่รายละเอียดมี 'SHIPPER'S LOAD, COUNT & SEAL' ก็ยังเป็น RIDER (SWIC p.7)
     if 'MARK&NO.' in ns and 'CNTR:' in ns and 'B/LNO.:' in ns:
         return 'MARKNO'
     if "SHIPPER'SLOAD" in ns:
@@ -885,6 +886,19 @@ def _label_value(lines, pat):
 # แต่ละบรรทัดใต้หัวตารางลงคอลัมน์ตาม "จุดกึ่งกลาง" ของบรรทัด เทียบกับเส้นแบ่งกึ่งกลางระหว่างหัวคอลัมน์ที่ติดกัน
 # (หัวคอลัมน์มักพิมพ์กึ่งกลางช่อง ส่วนข้อมูลชิดซ้าย — ใช้ x ซ้ายตรง ๆ จะตกผิดช่อง)
 FORM_PROFILES = [
+    # ── SAWASDEE INCHEON 2613S (SWIC, 2026-11-30) ──
+    # AC Service & Transport: ตาราง Marks / Packages / Description / G.W. / Measurement ('1,174.60 KGM' '20.000 CBM')
+    {'name': 'AC SERVICE', 'sig': r'AC\s+Service\s+&\s+Transport',
+     'hdr': {'Marks': 'MARKS', 'Packages': 'PKG', 'Description': 'DESC', 'G.W.': 'GW', 'Measurement': 'MEAS'},
+     'rx': {'CONS': r'^CONSIGNEE\s*:\s*(.+)$'},
+     'stop': r'^(We\s+will|Your\s+kind|Your\s+Faith)'},
+    # G3 Glogistics 'AMENDMENT OF MANIFEST OF': MARK / NO PACKAGES / DESCRIPTION OF GOODS ;
+    # น้ำหนัก/CBM ในวงเล็บ '( WEIGHT : 10,284.00 KGS. / MENS : 19.697 CBM. )'
+    {'name': 'G3 GLOGISTICS', 'sig': r'G3\s+Glogistics',
+     'hdr': {'MARK': 'MARKS', 'NO PACKAGES': 'PKG', 'DESCRIPTION OF GOODS': 'DESC'}, 'min_hdr': 3,
+     'rx': {'GW': r'WEIGHT\s*:\s*([\d,]+\.?\d*)', 'MEAS': r'ME[AN]S\.?\s*:\s*([\d,]+\.?\d*)',
+            'CONS': r'^CONSIGNEE\s*:\s*(.+)$'},
+     'stop': r'^(TOTAL|\(\s*WEIGHT|CONSIGNEE)'},
     # ── KMTC ULSAN 2618S (KUS, 2026-11-30) ──
     # KODAI: จดหมายไทย 'ขอแก้ไขรายละเอียดในB/L' — บรรทัด 'MARKS.: … / NO. OF PACKAGES: … / DESCRIPTION: … / WEIGHT: …'
     {'name': 'KODAI', 'sig': r'ขอแก้ไขรายละเอียดใน\s*B/?L|KODAI\s*\(THAILAND\)',
@@ -1631,6 +1645,43 @@ def parse_shared(doc, pages, bl_re, man_bls=()):
 
 
 # ═══════════════ อ่าน ENTER ทั้งชุด ═══════════════
+def _revised_markno(ol, p, L, kinds, ENT):
+    """หน้าสแกนประทับ 'REVISED' ของใบ MARK&NO. (Gateway) — เลข B/L ใน OCR มักเพี้ยน ('I-IASI-KOI 2609069031-1')
+       จึงจับคู่กับหน้าข้อความ MARK&NO. ที่ผังตรงกัน (บรรทัด G.W. อยู่ระดับเดียวกันและตัวเลขเท่ากัน) แล้วใช้เลข B/L
+       ของหน้านั้นตามตำแหน่ง ; คืน {bl: rec ใหม่} หรือ None (SWIC 2026-11-30 หน้า 27 แก้หน้า 32)"""
+    if not any(re.search(r'\bREVISED\b', l['t'], re.I) for l in ol) or \
+            not any('MARK&NO' in nospace(l['t']).upper() for l in ol):
+        return None
+    gw_of = lambda ls: [(l['y'], be.num(m.group(1))) for l in ls
+                        for m in [re.search(r'G\.?\s*W\.?\s*:?\s*([\d,]+\.?\d*)', l['t'], re.I)] if m]
+    og = gw_of(ol)
+    if not og:
+        return None
+    best = None
+    for q, k in enumerate(kinds, 1):
+        if k != 'MARKNO' or q == p:
+            continue
+        tg = gw_of(L[q - 1])
+        hit = sum(1 for y, v in og if any(abs(y - y2) < 5 and v == v2 for y2, v2 in tg))
+        if hit == len(og) and len(tg) == len(og) and (best is None or hit > best[1]):
+            best = (q, hit)
+    if not best:
+        return None
+    tl = L[best[0] - 1]
+    fixed = []
+    for l in ol:
+        t = l['t']
+        if re.fullmatch(r'\W*REVISED\W*', t, re.I):       # ตราประทับ ไม่ใช่ MARKS
+            continue
+        src = next((o for o in tl if abs(o['y'] - l['y']) < 4 and abs(o['x'] - l['x']) < 25
+                    and (re.search(r'HASL[A-Z0-9]{10,14}', nospace(o['t'])) or nospace(o['t']).upper() == 'B/LNO.:')), None)
+        if src:
+            t = src['t']
+        fixed.append(dict(l, t=t))
+    out = parse_markno(fixed, p)
+    return {b: r for b, r in out.items() if b in ENT} or None
+
+
 def parse_enter_bundle(path, bl_re, man_bls=()):
     IMG_OCR_PAGES.clear()                 # ทุกงานเริ่มใหม่ (หน้าเว็บรันหลายไฟล์ในหน้าเดียว)
     doc = pymupdf.open(path)
@@ -1893,6 +1944,31 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
             done = bl if bl in ENT else None
             if bl in ENT:
                 bl = None
+            if not bl and not done:
+                # สำเนาสแกนของใบแนบหลาย B/L ที่ได้ไฟล์ข้อความมาแล้ว (Quality ใบแนบ A–K สแกนตะแคง — SWIC 2026-11-30 หน้า 21-24)
+                ons = nospace(' '.join(l['t'] for l in ol)).upper()
+                # (+ ใบปะหน้าของ master B/L ที่ MF มีแต่ B/L ย่อย …903B,C… — Gateway หน้า 26)
+                hits = [b for b in ENT if len(b) > 12 and (b in ons or (b[-1].isalpha() and b[:-1] in ons
+                                                                         and b[:-1] not in ENT))]
+                if hits:
+                    for b2 in hits[1:]:
+                        ENT[b2]['pages'] = sorted(set(ENT[b2]['pages'] + [p]))
+                    done = hits[0]
+            rv = _revised_markno(ol, p, L, kinds, ENT) if not bl else None
+            if rv:
+                # หน้าสแกนประทับ REVISED ของใบ MARK&NO. ที่มีหน้าข้อความอยู่แล้ว → ค่าใหม่แทนค่าเดิม (SWIC 2026-11-30 หน้า 27)
+                for b2, r2 in rv.items():
+                    e = ENT[b2]
+                    for k in ('marks', 'desc', 'pkgs', 'pkgtype', 'gw', 'meas', 'cont'):
+                        if r2.get(k) not in (None, ''):
+                            e[k] = r2[k]
+                    e['pages'] = sorted(set(e['pages'] + [p]))
+                    e['ocr'] = True
+                    e['cons_note'] = (e.get('cons_note', '') + ' ; ' if e.get('cons_note') else '') + \
+                        f'ใช้ค่าจากหน้า {p} (สแกน ประทับ REVISED — แก้ไขแทนหน้าข้อความเดิม) อ่านด้วย OCR ตรวจด้วยตา'
+                    info['ocr'].append((p, b2))
+                scans[:] = [s for s in scans if s['page'] != p]
+                continue
             if not bl:
                 # สำเนาภาพของ B/L ที่อ่านจากข้อความได้แล้ว (ARRIVAL NOTICE ที่ลูกค้าเขียนกำกับแล้วสแกนแนบ)
                 # → ใส่เลขหน้าให้ B/L นั้น ไม่นับเป็นหน้าที่อ่านไม่ได้ (ค่าใช้จากหน้าข้อความ)
@@ -2342,6 +2418,15 @@ def apply_bundle_rules(MAN, ENT):
             m['pkg_hdr'] = f"{mp.group(1)} {mp.group(3).upper()} ({mp.group(3)}(s))"
     _an = lambda s: re.sub(r'[^A-Z0-9]', '', str(s or '').upper())
     for bl, e in ENT.items():
+        # ENTER เขียนแค่ '-AS PER ATTACHED SHEET-' / '********* AS ATTN' และ MF ก็ '… *AS PER ATTACHED SHEET*' — ทั้ง 2 ฝั่ง
+        # อ้างใบแนบที่ไม่อยู่ในชุด ENTER → เทียบไม่ได้ ไม่ใช่ "ไม่ตรง" : ส้ม ตรวจใบแนบด้วยตา (SWIC 2026-11-30)
+        _mf = MAN.get(bl) or {}
+        for k in ('marks', 'desc'):
+            et = re.sub(r'[\s*=\-–.]+', ' ', str(e.get(k) or '')).strip()
+            if re.fullmatch(r'AS\s*(?:PER\s*)?ATT(?:N|ACHED)?(?:\s*SHEETS?)?', et, re.I) \
+                    and re.search(r'AS\s*PER\s*ATTA\s*CHED', str(_mf.get(k) or ''), re.I):
+                e.setdefault('attached_review', {})[k] = e[k]
+                e[k] = _mf[k]
         # ลูกค้าพิมพ์ 'Enter BL cargo movement 7 /cy' บนหน้า B/L (ไปลาว) → CARGO MOVEMENT ของ ENTER (KUS 2026-11-30)
         if not e.get('movement_raw'):
             _mv = re.search(r'CARGO\s*MOVE?MENT\s*[:=]?\s*([7L])\b',
@@ -2351,6 +2436,8 @@ def apply_bundle_rules(MAN, ENT):
         # MF ใส่ที่อยู่ต่อท้ายชื่อ CONSIGNEE (B/L transit ไปพม่า: 'ABC CO.,LTD. (street, town, MYANMAR) …') ส่วน ENTER อ่านได้แค่ชื่อ
         # → ชื่อ ENTER เป็นต้นข้อความของ MF = ตรงกัน (KUS 2026-11-30)
         _mc = str((MAN.get(bl) or {}).get('cons') or '')
+        if e.get('cons') and _mc and _an(_mc) == _an(e['cons']):      # 'A B C TRADING CO LTD' = 'ABC TRADING CO., LTD.'
+            e['cons'] = _mc
         if e.get('cons') and len(_an(e['cons'])) >= 6 and _an(_mc).startswith(_an(e['cons'])) and _an(_mc) != _an(e['cons']):
             e['cons_note'] = (e.get('cons_note', '') + ' ; ' if e.get('cons_note') else '') + \
                 f"CONSIGNEE ตรง — MF ใส่ที่อยู่ต่อท้ายชื่อ ({_mc[len(e['cons']):].strip()[:60]}…)"
@@ -2563,6 +2650,19 @@ def annotate_report(outpath, MAN, ENT, info):
                         prefix += f"{lbl} ตรง (MANIFEST เป็นส่วนหนึ่งของ B/L) — ENTER มีเพิ่ม: {ENT[bl][k + '_extra']} ; "
                     if ENT[bl].get(k + '_inbox'):
                         prefix += f"{lbl} ตรวจเฉพาะในกรอบแดงของลูกค้า: {ENT[bl][k + '_inbox']} ; "
+            for k, orig in (ENT[bl].get('attached_review') or {}).items():
+                lbl = 'MARKS' if k == 'marks' else 'DESC.'
+                ce, cm = ws.cell(r, c_full[k]), ws.cell(r, c_full[k] + 1)
+                ce.value, cm.value = orig, (MAN.get(bl) or {}).get(k)
+                for cc in (ce, cm):
+                    cc.fill = PatternFill('solid', fgColor='FCE4D6')
+                prefix += f"{lbl}: ทั้ง ENTER และ MF อ้างใบแนบ (AS PER ATTACHED SHEET) ที่ไม่อยู่ในชุด ENTER — ตรวจใบแนบด้วยตา ; "
+                s = ws.cell(r, c_sum)
+                if 'ผ่าน' in str(s.value) or not s.value:
+                    s.value = f'⚠ ต้องตรวจสอบ: {lbl} (ใบแนบ)'
+                    s.fill = PatternFill('solid', fgColor='FCE4D6')
+                elif 'ใบแนบ' not in str(s.value):
+                    s.value = f'{s.value} ; ⚠ {lbl} ตามใบแนบ'
             if ENT[bl].get('as_per_bl'):
                 prefix += f"ลูกค้าแจ้ง \"{ENT[bl]['as_per_bl']}\" = ตรวจทุกช่องตามหน้า B/L (ไม่ใช้กฎเครื่องหมาย) ; "
             if ENT[bl].get('marks_nodecl'):
@@ -2648,20 +2748,47 @@ def main(argv=None):
         print('(ไม่ตรวจ SHED แล้ว — ช่อง SHED แสดงค่าใน MF เฉย ๆ ; ใช้ --check-shed ถ้าต้องการตรวจแบบเดิม)')
 
     dirs = [os.path.join(a.indir, 'input'), a.indir]
-    manifest = a.manifest or next((_find_one(['MANIFEST*.xls', 'MANIFEST*.xlsx', '*.xls', '*.xlsx'], d)
-                                   for d in dirs if _find_one(['MANIFEST*.xls', 'MANIFEST*.xlsx', '*.xls', '*.xlsx'], d)), None)
-    enter = a.enter or next((_find_one(['ENTER*.pdf', '*.pdf'], d) for d in dirs if _find_one(['ENTER*.pdf', '*.pdf'], d)), None)
-    if not manifest or not enter:
+    # หลายไฟล์ (2026-11-30 SAWASDEE INCHEON 2613S: MF-CFS_FORWARDER.xls + MF_CY.xls, ENTER 2 ไฟล์) — MF ทุกไฟล์รวมกัน
+    # (เรียงตามชื่อไฟล์ ลำดับ B/L ในแต่ละไฟล์คงเดิม) ; ENTER ทุกไฟล์ต่อกันเป็นชุดเดียว
+    indir = next((d for d in dirs if glob.glob(os.path.join(d, '*.pdf')) or glob.glob(os.path.join(d, '*.xls*'))), dirs[0])
+    mfs = [p for p in (a.manifest or '').split('|') if p] or \
+        sorted(glob.glob(os.path.join(indir, '*.xls')) + glob.glob(os.path.join(indir, '*.xlsx')))
+    pdfs = sorted(glob.glob(os.path.join(indir, '*.pdf')))
+    if not mfs:                                  # MF แบบ PDF (ชื่อขึ้นต้น MF / MANIFEST)
+        mfs = [p for p in pdfs if re.match(r'(MF|MANIFEST)', os.path.basename(p), re.I)]
+    ents = [p for p in (a.enter or '').split('|') if p] or [p for p in pdfs if p not in mfs]
+    if not mfs or not ents:
         sys.exit('!! ไม่พบไฟล์ MANIFEST (.xls) หรือ ENTER (.pdf) — วางไว้ใน input/ หรือระบุ --manifest/--enter')
+    manifest, enter = mfs[0], ents[0]
+    enter_map = []
+    if len(ents) > 1:                            # ต่อ ENTER หลายไฟล์ → ไฟล์ชั่วคราว (เลขหน้าในรายงาน = หน้าของชุดที่ต่อแล้ว)
+        merged, start = pymupdf.open(), 1
+        for p in ents:
+            d = pymupdf.open(p)
+            enter_map.append((os.path.basename(p), start, start + len(d) - 1))
+            start += len(d)
+            merged.insert_pdf(d)
+        fd, enter = tempfile.mkstemp(suffix='.pdf')
+        os.close(fd)
+        merged.save(enter)
     outdir = a.outdir or os.path.join(a.indir, 'output')
     os.makedirs(outdir, exist_ok=True)
     outpath = os.path.join(outdir, a.name)
     if os.path.exists(outpath):
         sys.exit(f'!! มีไฟล์ {outpath} อยู่แล้ว — ไม่เขียนทับ ใช้ --name ชื่อใหม่')
-    print(f'MANIFEST : {manifest}')
-    print(f'ENTER    : {enter}')
+    print('MANIFEST : ' + ' + '.join(mfs))
+    print('ENTER    : ' + (' + '.join(f'{n} (หน้า {s}-{e})' for n, s, e in enter_map) if enter_map else enter))
 
     MAN, vessel, man_declared, bl_re = be.parse_manifest(manifest)
+    for extra_mf in mfs[1:]:
+        M2, v2, d2, re2 = be.parse_manifest(extra_mf)
+        for k, v in M2.items():
+            MAN.setdefault(k, v)
+        vessel = vessel or v2
+        if man_declared and d2:
+            man_declared = {k: (man_declared.get(k) or 0) + (d2.get(k) or 0) for k in set(man_declared) | set(d2)}
+        if re2 is not None and bl_re is not None and re2.pattern != bl_re.pattern:
+            bl_re = re.compile(f'(?:{bl_re.pattern})|(?:{re2.pattern})')
     if mf_without_rule_lines(MAN):
         print('⚠️  MF ฉบับนี้ไม่มีบรรทัด 1) SHED NO. / 2) ประเทศปลายทาง / 3) CARGO MOVEMENT — 3 ช่องนี้เป็นสีส้ม '
               '"ไม่มีใน MF ฉบับนี้" ต้องตรวจในระบบ (ใช้ MF ฉบับที่มีคอลัมน์นี้จะตรวจได้ครบ)')

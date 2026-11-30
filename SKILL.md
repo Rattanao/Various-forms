@@ -119,6 +119,12 @@ so the page is the root `index.html` (+ `.nojekyll`); keep `docs/index.html` ide
 `run-check-edi.bat` (asks SHED, writes `output/EDI-<date-time>.xlsx`), `requirements.txt`, `.gitignore`
 (input/, output/, tests/, *.xls, *.xlsx, *.pdf never go up).
 
+**job-09 (2026-11-30, SAWASDEE INCHEON 2613S):** 2 MFs (CFS forwarder 53 B/Ls + CY 9) + 2 ENTER PDFs (Quality text 4 p.
++ bundle 40 p.: NIPPON EXPRESS, Heung-A notices + riders, AC Service, G3 Glogistics, scans incl. sideways Quality copies
+and a REVISED Gateway sheet, Gateway MARK&NO. sheets, Shipco). Real points: MF consignee missing its first letter, MF DESC cut
+off mid-word, a sub-B/L container differs, one MF B/L without ENTER. Regression: job-01…08 only the AS PER
+ATTACHED SHEET rows turned orange + OCR-row consignee spelling; forwarder test 138/138. Web = PC on text pages.
+
 **job-08 (2026-11-30, KMTC ULSAN 2618S, LCH):** 26-page bundle, 34 MF B/Ls (13 have no ENTER — not in the PDF at all).
 New forms KODAI, HITACHI VANTEC, DSV WT&DIMS, MJ LOGISTICS, WIDE LOGISTICS (screenshot pasted over the table), rider
 container list. Regression after these changes: job-01…07 only improvements (thin boxes now found, consignee + MF
@@ -285,6 +291,14 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | Customer typed `Enter BL cargo movement 7 /cy` on the B/L (to Laos) | `CARGO MOVEMENT n` anywhere in ENTER text = ENTER movement → Laos rule compares it | 2026-11-30 (job-08 p10) |
 | MF CONSIGNEE = name + address (`ABC CO.,LTD. (street, town, MYANMAR) …`), ENTER name only | ENTER name that starts the MF consignee = match (note shows the address) | 2026-11-30 (job-08 p6) |
 | ENTER gives no MEAS. and MF MEAS. = 0.000 | match (nothing on either side) | 2026-11-30 (job-08 p1) |
+| **Several MF and ENTER files in one job** (MF-CFS_FORWARDER.xls + MF_CY.xls ; two ENTER PDFs) | every `.xls/.xlsx` in input/ is an MF (merged, file by file in name order, MF order kept; GRAND TOTALs added); every other PDF is ENTER, joined into one bundle (console shows which page range came from which file; report page numbers = joined bundle). `--manifest a|b` / `--enter x|y` also work. Web page: several files per kind (ENTERs joined to ENTER.pdf before OCR) | 2026-11-30 (job-09) |
+| **AC Service & Transport** letter (Marks / Packages / Description / G.W. / Measurement) | LETTER + profile `AC SERVICE` | 2026-11-30 (job-09 p10) |
+| **G3 Glogistics** `AMENDMENT OF MANIFEST OF` (MARK / NO PACKAGES / DESCRIPTION OF GOODS ; `( WEIGHT : … KGS. / MENS : … CBM. )`) | LETTER + profile `G3 GLOGISTICS` | 2026-11-30 (job-09 p13) |
+| ATTACHED RIDER whose description says `SHIPPER'S LOAD, COUNT & SEAL` | still RIDER (was taken for a B/L form) when the page has `B/L NO :` and no ARRIVAL NOTICE / PORT OF LOADING | 2026-11-30 (job-09 p7) |
+| **Scanned MARK&NO. sheet stamped `REVISED`** (Gateway; replaces a text page of the same layout) | `_revised_markno`: matched to the text MARK&NO. page whose G.W. lines sit at the same height with the same numbers; B/L numbers taken from that page by position (OCR garbles them); the revised MARKS / DESC / PKG / G.W. / MEAS. / CNTR replace the old values; rows orange + note `ใช้ค่าจากหน้า n (สแกน ประทับ REVISED …)` | 2026-11-30 (job-09 p27 → p32) |
+| Scanned copies of multi-B/L attachment pages that were also sent as text (Quality A–K, sideways scans) / a scanned cover letter of a master B/L whose subs are in MF | counted as copies when the OCR text contains B/L numbers already read (or the master of read sub-B/Ls) — no longer "unreadable" | 2026-11-30 (job-09 p20-25) |
+| ENTER MARKS/DESC only `-AS PER ATTACHED SHEET-` / `********* AS ATTN` and MF `… *AS PER ATTACHED SHEET*` | both point to an attachment that is not in the bundle → **orange** `ต้องตรวจสอบ: MARKS (ใบแนบ)` (was red "ไม่ตรง"); cells keep both texts | 2026-11-30 (job-09 Gateway / Shipco; job-01 Gateway sheets) |
+| CONSIGNEE with letters spaced (`A B C TRADING CO LTD` = `ABC TRADING CO., LTD.`) | same letters/digits = match | 2026-11-30 (job-09 p8) |
 | Thin red boxes (8–9 pt high) / long DESC lines past the G.W. column | box finder accepts height > 6 pt; boxed words are taken along the whole DESC line | 2026-11-30 (job-08 p8) |
 | Scanned ARRIVAL NOTICE: weight row 4–5pt off the SHIPPER'S LOAD row, `24,016.000 KGS :` (column rule read as `:`), `55. eoeo` / `49, øee` (space inside a number), `CBM` unreadable, `& WEIGHT` split off | OCR row tolerance 6pt (OCR only), leading/trailing `:` dropped, number pieces joined, a bare decimal right of the weight = MEAS., `KGS 89.0000 CBM` in one piece → number after KGS | 2026-11-27 (job-07 p24, p16) |
 

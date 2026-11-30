@@ -22,7 +22,7 @@
     for (const f of list) {
       if (files.some((x) => x.name === f.name && x.size === f.size)) continue;
       const kind = kindOf(f);
-      if (kind) files = files.filter((x) => x.kind !== kind);   // MANIFEST 1 ไฟล์ + ENTER 1 ไฟล์
+      // ได้หลายไฟล์ต่อชนิด (2026-11-30: MF-CFS + MF_CY, ENTER 2 ไฟล์) — MF รวมกัน, ENTER ต่อกันเป็นชุดเดียว
       files.push({ name: f.name, size: f.size, kind, file: f });
     }
     renderFiles();
@@ -131,17 +131,33 @@ def _table(path):
   async function check() {
     $('run').disabled = true; $('msg').textContent = ''; $('result').classList.add('hidden');
     reportBytes = null; table = null;
-    const mf = files.find((f) => f.kind === 'MANIFEST'), en = files.find((f) => f.kind === 'ENTER');
+    const mfs = files.filter((f) => f.kind === 'MANIFEST'), ens = files.filter((f) => f.kind === 'ENTER');
     try {
       await boot();
       setStatus('กำลังอ่านไฟล์…', 30);
-      const mfName = 'MF' + mf.name.slice(mf.name.lastIndexOf('.')).toLowerCase();
       for (const d of ['/work/input', '/work/output']) py.FS.mkdirTree(d);
-      const clearOut = () => { for (const f of py.FS.readdir('/work/output')) if (f !== '.' && f !== '..') py.FS.unlink('/work/output/' + f); };
-      clearOut();
-      py.FS.writeFile('/work/input/' + mfName, new Uint8Array(await mf.file.arrayBuffer()));
-      py.FS.writeFile('/work/input/ENTER.pdf', new Uint8Array(await en.file.arrayBuffer()));
-      const argv = ['--manifest', '/work/input/' + mfName, '--enter', '/work/input/ENTER.pdf',
+      const clearDir = (d) => { for (const f of py.FS.readdir(d)) if (f !== '.' && f !== '..') py.FS.unlink(d + '/' + f); };
+      clearDir('/work/output'); clearDir('/work/input');
+      const mfPaths = [];
+      for (let i = 0; i < mfs.length; i++) {
+        const p = '/work/input/MF' + (i + 1) + mfs[i].name.slice(mfs[i].name.lastIndexOf('.')).toLowerCase();
+        py.FS.writeFile(p, new Uint8Array(await mfs[i].file.arrayBuffer()));
+        mfPaths.push(p);
+      }
+      if (ens.length === 1) {
+        py.FS.writeFile('/work/input/ENTER.pdf', new Uint8Array(await ens[0].file.arrayBuffer()));
+      } else {                                 // ENTER หลายไฟล์ → ต่อเป็น ENTER.pdf ไฟล์เดียว (เลขหน้า OCR ตรงกัน)
+        for (let i = 0; i < ens.length; i++)
+          py.FS.writeFile('/work/input/ENTER_' + (i + 1) + '.pdf', new Uint8Array(await ens[i].file.arrayBuffer()));
+        py.runPython(`
+import pymupdf
+_m = pymupdf.open()
+for _i in range(1, ${ens.length} + 1):
+    _m.insert_pdf(pymupdf.open(f'/work/input/ENTER_{_i}.pdf'))
+_m.save('/work/input/ENTER.pdf')
+`);
+      }
+      const argv = ['--manifest', mfPaths.join('|'), '--enter', '/work/input/ENTER.pdf',
                     '--outdir', '/work/output', '--name', 'EDI.xlsx'];
       const run = py.globals.get('_run'), png = py.globals.get('_png'), B = py.pyimport('bundle_edi');
 
@@ -166,7 +182,7 @@ def _table(path):
         setStatus('กำลังเทียบกับ MANIFEST (รอบสุดท้าย)…', 92);
         await new Promise((r) => setTimeout(r, 30));
         B.BROWSER_OCR = py.toPy(ocr);
-        clearOut();
+        clearDir('/work/output');
         out = run(py.toPy(argv));
       }
       $('log').textContent = out.trim();
@@ -197,7 +213,7 @@ def _table(path):
     const ocr = m(/หน้าภาพสแกนที่อ่านด้วย OCR[^:]*: ([^\n]+)/);
     $('info').innerHTML =
       `<div class="k">VESSEL</div><div>${esc(vessel)}</div>` +
-      `<div class="k">ENTER</div><div>${esc(files.find((f) => f.kind === 'ENTER').name)}</div>` +
+      `<div class="k">ENTER</div><div>${esc(files.filter((f) => f.kind === 'ENTER').map((f) => f.name).join(' + '))}</div>` +
       (ocr ? `<div class="k">OCR</div><div>หน้า ${esc(ocr.split(',').map((s) => s.split('=')[0].trim()).join(', '))}</div>` : '') +
       (unread ? `<div class="k">อ่านไม่ได้</div><div>หน้า ${esc(unread)}</div>` : '');
     const crit = rows.filter((c) => /ไม่มีใน MANIFEST/.test(c[0].v)).length;
@@ -256,7 +272,9 @@ def _table(path):
     py: () => py,
     boot: () => boot(),
     async run(mf, en, opt = {}) {
-      files = [{ name: mf.name, size: mf.size, kind: 'MANIFEST', file: mf }, { name: en.name, size: en.size, kind: 'ENTER', file: en }];
+      const as = (x) => (Array.isArray(x) ? x : [x]);      // ไฟล์เดียว หรือรายการไฟล์
+      files = [...as(mf).map((f) => ({ name: f.name, size: f.size, kind: 'MANIFEST', file: f })),
+               ...as(en).map((f) => ({ name: f.name, size: f.size, kind: 'ENTER', file: f }))];
       renderFiles();
       await check(); return { ok: !!reportBytes, log: $('log').textContent, table };
     },
