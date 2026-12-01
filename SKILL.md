@@ -119,6 +119,12 @@ so the page is the root `index.html` (+ `.nojekyll`); keep `docs/index.html` ide
 `run-check-edi.bat` (asks SHED, writes `output/EDI-<date-time>.xlsx`), `requirements.txt`, `.gitignore`
 (input/, output/, tests/, *.xls, *.xlsx, *.pdf never go up).
 
+**job-11 (2026-12-01, TS CHIBA 2625S, LCH):** 1 MF (34 B/Ls) + 1 ENTER PDF of 32 pages: ARRIVAL NOTICEs with
+red boxes, Union World, CONNEXT LOG, ALISPED, ASAP, CHU KONG, TRIPLE I, H.I.T. INTERCON (AGN), ACCORD PILOT, Buddy
+Freight, ITI, H2O, 3 scans (Xyz letter scan). Real points: 4 MF B/Ls without ENTER; 1101546A consignee
+ABC (ENTER) vs XYZ (MF); 1102043 consignee ABC (ENTER scan) vs XYZ (MF); MEAS. not boxed but
+MF has a value (1101209, 1101391); DG in ENTER but not in MF (1100886), MF CLASS 9 without UN (1101187).
+
 **job-10 (2026-11-30, SAWASDEE INCHEON 2613S from Ho Chi Minh, BKK):** 1 MF (31 B/Ls) + 1 ENTER PDF of 40 pages:
 ARRIVAL NOTICEs with red boxes, 5 scans with pen boxes, AGN / Handle Inter / Consol Link, Konoike, db group, Phoenix,
 DSV, Expeditors, SANKYU-THAI, Bugatti, Worldwide Logistics (4 p.), WIDE LOGISTICS (screenshot). Real points: Expeditors
@@ -298,6 +304,13 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | Customer typed `Enter BL cargo movement 7 /cy` on the B/L (to Laos) | `CARGO MOVEMENT n` anywhere in ENTER text = ENTER movement → Laos rule compares it | 2026-11-30 (job-08 p10) |
 | MF CONSIGNEE = name + address (`ABC CO.,LTD. (street, town, MYANMAR) …`), ENTER name only | ENTER name that starts the MF consignee = match (note shows the address) | 2026-11-30 (job-08 p6) |
 | ENTER gives no MEAS. and MF MEAS. = 0.000 | match (nothing on either side) | 2026-11-30 (job-08 p1) |
+| **H2O LOGISTICS** `AMENDMENT` (looks like AGN, so it is routed SHARED_AGN, but the B/L CHANGE NO. cell is empty — B/L + container + size are a red FreeText under the table; `G.W 15400 KGS.` / `24 M3.`; `***CY/CY ***`) | any SHARED record with no package count and no G.W. falls back to the page's profile (`H2O LOGISTICS`, `gap` 40 stops before the total row); a STATUS made only of B/L number + containers + size (`20ล`) is not a STATUS | 2026-12-01 (job-11 p31) |
+| **ASAP LOGISTICS** (labels CONSIGNEE NAME / DESCRIPTION OF GOODS / SHIPPING MARK with values below; right side `NO. OF P'KGS: 2,520 CARTONS`, `G.W. :`, `MEAS :`, red `STATUS = CY`) | profile `ASAP LOGISTICS`: `blocks` (split 250) + new `bstop` (stop reading values at `WE HEREBY` / `FROM :`) + `rx` (blocks profiles now also run `rx`) | 2026-12-01 (job-11 p18) |
+| **ITI LOGISTICS** (MARKS AND NUMBERS / No. of Pkg(s) / Description / Gross Weight / Volume; `CONSIGNEE : …` row under the header; `** STATUS : CY **`) | profile `ITI LOGISTICS` (the CONSIGNEE row is skipped from MARKS) | 2026-12-01 (job-11 p29) |
+| ARRIVAL NOTICE: package count printed in two pieces (`39` + `2 PIECES`) ; lone `COC` after the container line | joined to `392 PIECES` ; `COC`/`SOC` is not MARKS | 2026-12-01 (job-11 p21) |
+| ARRIVAL NOTICE: red FreeText over Consignee `ชื่อ-ที่อยู่ลูกค้าแก้ไขเป็น` + name on several lines | Thai label line skipped, name lines joined | 2026-12-01 (job-11 p16) |
+| Boxed DESC vs MF with `SET AT TEMP:-25'C VENT:CLOSED` / `CARGO TRANSIT TO MYANMAR …` | `SET AT` removed with the temperature; `CARGO TRANSIT TO …` sentence counted as transit text (checked in TRANSIT) | 2026-12-01 (job-11 p4, p21) |
+| OCR `40.0000 CB` (M lost) | accepted as MEAS. on scans | 2026-12-01 (job-11 p10) |
 | **Konoike Asia** `ENTER MANIFEST DOCUMENT` (GROSS WEIGHT / MEASUREMENT / NO OF PACKAGES on label lines, then SHIPPING MARK + COMMODITY columns, red `STATUS : CY/CFS …`) | LETTER + profile `KONOIKE` (`min_hdr` 2) | 2026-11-30 (job-10 p9-11) |
 | **db group** `ENTER` sheet (2-column table label / value, label centred in a tall cell) | LETTER + profile `DB GROUP`, new mode **`cells`**: value lines (x ≥ `vx`) between the same two table rules as the label; no rules → groups split by gaps > 15pt | 2026-11-30 (job-10 p14) |
 | **Expeditors** `Please kindly amend manifest of mentioned B/L` (table CONSIGNEE NAME / SHIPPING MARK / NUMBER OF PACKAGES (S) / DESCRIPTION / TOTAL WEIGHT / TOTAL MEASURMENT + STATUS box) | profile `EXPEDITORS` (`cells`, vx 150). Red note `… REVISED EN` = customer will send a revised ENTER (PKG/DESC differ from MF) | 2026-11-30 (job-10 p23) |

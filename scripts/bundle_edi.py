@@ -550,7 +550,7 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
     # OCR อาจตกตัว S ('11,827.600 KG' — VN หน้า 7) — สแกนรับ 'KG' ด้วย
     kgs = next((l for l in body if abs(l['y'] - y_sl) < tol and re.search(r'KGS' if not gap_cut else r'KGS|\d\s*KG\b', l['t'])
                 and not re.search(r'PKGS?\b', l['t'])), None)
-    cbm = next((l for l in body if abs(l['y'] - y_sl) < tol and re.search(r'CBM', l['t'])), None)
+    cbm = next((l for l in body if abs(l['y'] - y_sl) < tol and re.search(r'CBM' if not gap_cut else r'CBM|\d\s*CB\b', l['t'])), None)
     if gap_cut and not cbm and kgs:      # OCR อ่านคำ CBM ไม่ออก: ตัวเลขทศนิยมขวาของน้ำหนักในแถวเดียวกัน = MEAS.
         cbm = next((l for l in body if abs(l['y'] - y_sl) < tol and l['x'] > kgs['x1']
                     and re.fullmatch(r'[\d,]+\.\d+', l['t'].strip()) and be.num(l['t']) < 1000), None)
@@ -562,6 +562,11 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
         mm = re.search(r'KGS\W*([\d,]+\.?\d*)', cbm['t'])
         rec['meas'] = be.num(mm.group(1)) if mm else None
     if pkl:
+        # จำนวนพิมพ์เป็น 2 ชิ้น ('39' + '2 PIECES' — CHBA หน้า 21) → ต่อกัน
+        pre = next((l for l in body if abs(l['y'] - pkl['y']) < 2 and l is not pkl and re.fullmatch(r'\d[\d,]*', l['t'].strip())
+                    and 0 <= pkl['x'] - l['x1'] < 6), None)
+        if pre:
+            pkl = dict(pkl, x=pre['x'], t=pre['t'].strip() + pkl['t'].strip())
         rec['pkgs'], rec['pkgtype'] = split_pkg(pkl['t'])
         if not rec['pkgtype']:            # '7' กับ 'PALLETS' เป็นคนละชิ้นข้อความในแถวเดียวกัน
             pw = next((l for l in body if abs(l['y'] - y_sl) < 4 and pkl['x1'] - 2 <= l['x'] < x_sl - 2
@@ -608,7 +613,7 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
     # จำนวนตู้ '40'HQX2' — OCR อาจอ่านเป็น '. HQX2' (ตกเลข) VN หน้า 7
     noise = lambda t: bool(re.match(r"^(?:\d{2}'?[A-Z]*X\d+/?)+$", nospace(t))) \
         or (gap_cut and bool(re.match(r"^\W*(?:\d{0,2}'?[A-Z]{0,3}X\d/?)+$", nospace(t)))) \
-        or nospace(t).startswith('PARTICULARSFURNISHED') \
+        or nospace(t).startswith('PARTICULARSFURNISHED') or nospace(t) in ('COC', 'SOC') \
         or nospace(t) in ("SAIDTOCONTAIN", "SHIPPER'SLOAD,COUNT&WEIGHT")
     marks, desc, typed = [], [], []
     box_of = lambda l: next((b for b in boxes or [] if b.x0 - 2 <= l['x'] and l['x1'] <= b.x1 + 2
@@ -769,8 +774,10 @@ def _apply_labelled_annots(rec, annots, lc, ln):
         if hits or in_cons_box:
             used.add(a['t'])
             # ชื่อผู้รับ = บรรทัดแรกที่ไม่มีป้าย เฉพาะเมื่อพิมพ์ทับช่อง Consignee หรือเป็นใบแก้ไขหลายช่อง (≥2 ป้าย)
-            if free and (in_cons_box or len(hits) >= 2) and not CONT2_RE.search(free[0].upper()):
-                rec['cons'] = free[0]
+            # 'ชื่อ-ที่อยู่ลูกค้าแก้ไขเป็น' + ชื่อหลายบรรทัด (CHBA หน้า 16) → ข้ามบรรทัดภาษาไทย ต่อชื่อที่เหลือ
+            fr = [q for q in free if not re.search(r'[\u0E00-\u0E7F]', q)] if in_cons_box else free
+            if fr and (in_cons_box or len(hits) >= 2) and not CONT2_RE.search(fr[0].upper()):
+                rec['cons'] = company_name(fr) if in_cons_box and len(fr) > 1 else fr[0]
             if 'pkgs' in hits:
                 rec['pkgs'], rec['pkgtype'] = split_pkg(hits['pkgs'])
             for k in ('desc', 'marks'):
@@ -1028,6 +1035,31 @@ def _label_value(lines, pat):
 # แต่ละบรรทัดใต้หัวตารางลงคอลัมน์ตาม "จุดกึ่งกลาง" ของบรรทัด เทียบกับเส้นแบ่งกึ่งกลางระหว่างหัวคอลัมน์ที่ติดกัน
 # (หัวคอลัมน์มักพิมพ์กึ่งกลางช่อง ส่วนข้อมูลชิดซ้าย — ใช้ x ซ้ายตรง ๆ จะตกผิดช่อง)
 FORM_PROFILES = [
+    # ── TS CHIBA 2625S (CHBA, 2026-12-01, LCH) ──
+    # H2O LOGISTICS 'AMENDMENT' (หน้าตาแบบ AGN แต่ช่อง B/L CHANGE NO. ว่าง — เลข B/L + ตู้อยู่ใน FreeText สีแดงใต้ตาราง)
+    # ตาราง MARKS & NUMBERS / QUANTITY / DESCRIPTION / CONSIGNEE / GROSS WEIGHT ('G.W 15400 KGS.' + '24 M3.') ; '***CY/CY ***'
+    {'name': 'H2O LOGISTICS', 'sig': r'H2O\s+LOGISTICS',
+     'hdr': {'MARKS & NUMBERS': 'MARKS', 'QUANTITY': 'PKG', 'DESCRIPTION': 'DESC', 'CONSIGNEE': 'CONS',
+             'GROSS WEIGHT': 'GW'},
+     'rx': {'GW': r'G\.?W\.?\s*([\d,]+\.?\d*)\s*KGS', 'MEAS': r'([\d,]+\.?\d*)\s*M3',
+            'STATUS': r'^\*+\s*((?:CY|CFS|FCL|LCL)\s*/\s*(?:CY|CFS|FCL|LCL))'},
+     'skip': r'^G\.?W\.?\s*[\d,]', 'gap': 40, 'stop': r'^(TOTAL|\*\*\*)'},     # แถวยอดรวมห่างลงไป ~56pt
+    # ASAP LOGISTICS — ป้ายซ้าย (CONSIGNEE NAME / DESCRIPTION OF GOODS / SHIPPING MARK) ค่าอยู่บรรทัดล่าง ;
+    # ขวา 'NO. OF P'KGS: 2,520 CARTONS' / 'G.W. : … KGS.' / 'MEAS : … CBM.' / 'STATUS = CY' (สีแดง)
+    {'name': 'ASAP LOGISTICS', 'sig': r'ASAP\s+LOGISTICS',
+     'blocks': {'CONS': r'^CONSIGNEE\s*NAME', 'DESC': r'^DESCRIPTION\s*OF\s*GOODS', 'MARKS': r'^SHIPPING\s*MARK'},
+     'split': 250, 'bstop': r'^(WE\s+HEREBY|FROM\s*:)',
+     'rx': {'PKG': r"NO\.?\s*OF\s*P'?KGS\s*:\s*([\d,]+\s+[A-Z]+)", 'GW': r'G\.W\.\s*:\s*([\d,]+\.?\d*)',
+            'MEAS': r'MEAS\s*:\s*([\d,]+\.?\d*)', 'STATUS': r'STATUS\s*=\s*(.+)$'},
+     'hdr': {}, 'stop': r'^$'},
+    # ITI LOGISTICS — ตาราง MARKS AND NUMBERS / No. of Pkg(s) / Description / Gross Weight / Volume ; แถว 'CONSIGNEE : …'
+    # อยู่ใต้หัวตาราง ; '** STATUS : CY **' ในคอลัมน์รายละเอียด ; 'Container Number : SKLU…/…/20'GP(CY)'
+    {'name': 'ITI LOGISTICS', 'sig': r'ITI\s+LOGISTICS\s+\(THAILAND\)',
+     'hdr': {'MARKS AND NUMBERS': 'MARKS', 'No. of Pkg(s)': 'PKG', 'Description': 'DESC', 'Gross Weight': 'GW',
+             'Volume': 'MEAS'},
+     'rx': {'CONS': r'^CONSIGNEE\s*:\s*(.+)$', 'STATUS': r'\*\*\s*STATUS\s*:\s*(.+?)\s*\*\*',
+            'CONT': r'^Container\s*Number\s*:\s*(.+)$'},
+     'skip': r'^(CONSIGNEE|:\s|\*\*)', 'stop': r'^(Container\s*Number|Grand\s*Total)'},
     # ── SAWASDEE INCHEON 2613S จากโฮจิมินห์ (VN, 2026-11-30) ──
     # Konoike Asia 'ENTER MANIFEST DOCUMENT': 'GROSS WEIGHT 17,907.38 KGS' / 'MEASUREMENT 25.000 CBM' /
     # 'NO OF PACKAGES 998 CARTONS' แล้วหัว SHIPPING MARK (ซ้าย) / COMMODITY (ขวา) ; STATUS สีแดง 'STATUS : CY/CFS …'
@@ -1351,8 +1383,10 @@ def _apply_blocks(pf, rec, body):
     allrx = list(pf['blocks'].values())
     is_lab = lambda l: any(re.match(rx, l['t'].strip(), re.I) for rx in allrx)
     got = {}
+    # 'bstop' = บรรทัดที่เลิกอ่านค่า (ท้ายจดหมาย 'WE HEREBY…' — ASAP, CHBA 2026-12-01)
+    bstop = min((l['y'] for l in body if pf.get('bstop') and re.match(pf['bstop'], l['t'].strip(), re.I)), default=10 ** 6)
     for k, lab in labs:
-        nxt = min((o['y'] for _, o in labs if col(o) == col(lab) and o['y'] > lab['y'] + 2), default=10 ** 6)
+        nxt = min([o['y'] for _, o in labs if col(o) == col(lab) and o['y'] > lab['y'] + 2] + [bstop])
         vals = []
         after = re.sub(pf['blocks'][k], '', lab['t'].strip(), flags=re.I).strip(' :')
         if after:
@@ -1550,6 +1584,8 @@ def apply_profile(rec, lines, annots):
         if _apply_blocks(pf, rec, body):
             rec['combined_text'] = False
             rec['profile'] = pf['name']
+        if pf.get('rx'):
+            _apply_rx(pf, rec, body)
         return rec
     if pf.get('cells'):
         if _apply_cells(pf, rec, body):
@@ -2028,7 +2064,9 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
             # STATUS — STATUS ที่มีแต่เลขตู้ = ไม่ใช่ STATUS ; ใช้ค่าหลังป้าย 'STATUS :' ของหน้านั้นแทน (เลขตู้เข้าช่องตู้)
             for r in recs.values():
                 st = r.get('status_raw') or ''
-                if st and conts_in(st) and not re.sub(r'[A-Z]{3}[UJZ]\d{7}|\(.*?\)|[=\s]', '', st.upper()):
+                # (CHBA หน้า 31: FreeText 'HASLC… HALU0000000 20ล' = เลข B/L + ตู้ + ขนาด ไม่ใช่ STATUS)
+                if st and conts_in(st) and not re.sub(r'[A-Z]{3}[UJZ]\d{7}|HASL[A-Z0-9]+|\b\d{2}\S?(?=\s|$)|\(.*?\)|[=\s]', '',
+                                                      st.upper()):
                     r['cont'] = ';'.join(dict.fromkeys([c for c in (r.get('cont') or '').split(';') if c] + conts_in(st)))
                     r['status_raw'] = ''
                     for q in r.get('pages') or []:
@@ -2049,7 +2087,9 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                             r['reefer'] = r.get('reefer') or find_reefer(a['t']) or ''
             if kind == 'SHARED_DSV':
                 _fix_dsv(recs, doc)
-                # ตัวอ่าน DSV เดิมอ่านจำนวน/น้ำหนักไม่ได้ (รุ่น 'WT & DIMS' บางแบบ — KUS 2026-11-30) → ใช้โปรไฟล์ของหน้านั้นแทน
+            if True:
+                # ตัวอ่านเดิมอ่านจำนวน/น้ำหนักไม่ได้ (DSV 'WT & DIMS' — KUS 2026-11-30 ; H2O LOGISTICS หน้าแบบ AGN ที่ช่อง
+                # B/L ว่าง — CHBA 2026-12-01) → ใช้โปรไฟล์ของหน้านั้นแทน
                 for r in recs.values():
                     if r.get('pkgs') is None and r.get('gw') is None and r.get('pages'):
                         q = r['pages'][0]
@@ -2726,7 +2766,7 @@ def _subseq_extra(m_txt, e_txt):
 _DG_TOK = (r"\bUN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS\s*:?\s*\d(?:\.\d)?(?:\s*\+\s*\d(?:\.\d)?)*"
            r"|\bCL\.?\s?\d(?:\.\d)?\b|\b\d(?:\.\d)?\s*/\s*\d{4}\b")
 # ประโยค transit ท้าย DESC ('IN TRANSIT SHIPMENT FROM … TO MYANMAR …') — ตรวจในช่อง TRANSIT แล้ว
-_TR_TOK = r"\b(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT)\b.*$"
+_TR_TOK = r"\b(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT|CARGO\s+TRANSIT\s+TO)\b.*$"   # 'CARGO TRANSIT TO MYANMAR …' CHBA
 # คำสั่งอุณหภูมิตู้เย็นใน DESC — ตรวจในช่อง REEFER TEMP แล้ว
 _TEMP_TOK = (r"(?:(?:CONTAINER\s+)?TO\s+BE\s+SET\s+AT|TEMP(?:ERATURE)?\.?\s*[:=]?|SET\s+AT)\s*(?:MINUS|-|\+)?\s*\d+(?:\.\d+)?"
              r"\s*(?:DEG(?:REES?)?\.?|°|')?\s*(?:C(?:ELSIUS)?)?\b")
@@ -2838,7 +2878,7 @@ def apply_bundle_rules(MAN, ENT):
             # (เดิม: แค่ MF มีข้อความในกรอบก็ถือว่าตรง) ; ไม่นับ TEMP / VENT / HS CODE ที่ MF ต่อท้ายไว้
             # (ไม่นับ UN / CLASS ด้วย — ตรวจในช่อง DG แล้ว)
             _mk = str(m.get(k) or '')
-            for _rx in (r"TEMP(?:ERATURE)?\s*[:=]?\s*[-+]?\s*\d+(?:\.\d+)?\s*['°]?\s*C?",
+            for _rx in (r"(?:SET\s+AT\s+)?TEMP(?:ERATURE)?\s*[:=]?\s*[-+]?\s*\d+(?:\.\d+)?\s*['°]?\s*C?",
                         r"VENT(?:ILATION)?\s*[:=]?\s*(?:CLOSED?|OPEN|[\d.]+\s*(?:CBM\s*/\s*H(?:R)?|%)?)",
                         r"\bHS\s*(?:CODE)?\s*[:.]?\s*[\d.]+", _DG_TOK, r"^\s*\([\d,]+\s+[A-Z][A-Z() ]*\)", _TR_TOK):
                 _mk = re.sub(_rx, ' ', _mk, flags=re.I)
