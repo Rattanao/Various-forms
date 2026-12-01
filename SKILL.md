@@ -484,6 +484,9 @@ lines that start left of the FreeText box. Forwarder test: every forwarder 0 dif
   part of the description.
 - Note column starts with `[ENTER หน้า n]` for every B/L (the PDF page(s) the values came from).
 - The bundle has no single grand total; the TOTAL row compares the reported B/Ls only.
+- TOTAL row (user 2026-12-01): the CONTAINER cells show the count only (`46 ตู้`), with no container list. The note
+  cell always holds the fixed warning `*หากคุณไม่ตรวจซ้ำ ความผิดพลาดเกิดจากตัวคุณ*` in large bold red
+  (`TOTAL_NOTE` in build_edi.py). A total that does not match still shows in the red PKG / G.W. / MEAS. cells of that row.
 
 ## When a bundle has a form this does not read
 

@@ -2596,6 +2596,9 @@ NUMCOL = {_OLD_TO_NEW[c] for c in (13, 14, 15, 16)}   # G.W./MEAS. (ENTER+MANIFE
 WIDE = {_OLD_TO_NEW[c] for c in (17, 18, 19, 20)}     # MARKS / DESC. ให้กว้างอ่านได้เต็ม
 
 
+TOTAL_NOTE = '*หากคุณไม่ตรวจซ้ำ ความผิดพลาดเกิดจากตัวคุณ*'
+
+
 def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -3086,7 +3089,8 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
              else f'{WARN} ยอดรวมไม่ตรง — ตรวจด่วน'),
             'TOTAL / ยอดรวม',
             f'{na} B/L ย่อย', f'{na} B/L ย่อย',
-            f"{len(TOT['cte'])} ตู้: {_ct(TOT['cte'])}", f"{len(TOT['ctm'])} ตู้: {_ct(TOT['ctm'])}",
+            # ผู้ใช้ 2026-12-01: แถวยอดรวมแสดงแค่จำนวนตู้ ไม่ต้องกระจายเลขตู้
+            f"{len(TOT['cte'])} ตู้", f"{len(TOT['ctm'])} ตู้",
             f"STATUS ไม่ตรง {TOT['st_bad']} B/L", f"STATUS ไม่ตรง {TOT['st_bad']} B/L",
             TOT['pe'], _pk(TOT['pke']),
             TOT['pm'], _pk(TOT['pkm']),
@@ -3097,9 +3101,8 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
             f"SHED ไม่ตรง {TOT['shed_bad']} B/L" if CHECK_SHED else f"SHED DG ไม่ตรง {TOT['shed_bad']} B/L", f"ปลายทางไม่ตรง {TOT['dest_bad']} B/L",
             f"MOVEMENT ไม่ตรง {TOT['mv_bad']} / ต้องตรวจ {TOT['mv_review']} B/L",
             f"TAX ID ไม่ตรง {TOT['tax_bad']} B/L",
-            (decl_txt + (f"ยอด MF ไม่รวม {TOT['no_ent']} B/L ที่ไม่มี ENTER (ช่อง B/L สีเหลือง) ; " if TOT.get('no_ent') else '')
-             + f"ตรวจยอดรวมจากรายการข้างบน: PACKAGE {'ตรง' if pe_ok else 'ไม่ตรง'}, "
-                        f"GROSS WEIGHT {'ตรง' if ge_ok else 'ไม่ตรง'}, MEASUREMENT {'ตรง' if me_ok else 'ไม่ตรง'}")]
+            # ผู้ใช้ 2026-12-01: หมายเหตุแถวยอดรวม = ข้อความเตือนถาวร ตัวหนาสีแดง (ยอดไม่ตรงยังเห็นจากช่องแดงในแถวนี้)
+            TOTAL_NOTE]
     trow = _reorder(trow)
     topb = Border(left=thin, right=thin, bottom=thin, top=Side(style='medium', color=NAVY))
     for j, v in enumerate(trow, 1):
@@ -3129,9 +3132,10 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
             cc.fill = f_red; cc.font = Font(name=FN, size=FS, bold=True, color=DKRED); cc.value = f'{WARN} {cc.value}'
     ws.cell(r, 1).fill = f_grn if _all_ok else f_red
     ws.cell(r, 1).font = Font(name=FN, size=FS, bold=True, color=('006100' if _all_ok else DKRED))
-    if not (pe_ok and ge_ok and me_ok):
-        ws.cell(r, COL_NOTE).fill = f_red
-        ws.cell(r, COL_NOTE).font = Font(name=FN, size=FS, bold=True, color=DKRED)
+    cn = ws.cell(r, COL_NOTE)
+    cn.fill = PatternFill('solid', fgColor='FFFFFF')
+    cn.font = Font(name=FN, size=FS + 6, bold=True, color='FF0000')
+    cn.alignment = Alignment(wrap_text=True, vertical='center', horizontal='center')
     ws.row_dimensions[r].height = 99
     r += 1
 
