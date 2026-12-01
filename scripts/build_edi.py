@@ -3134,9 +3134,19 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
     ws.cell(r, 1).font = Font(name=FN, size=FS, bold=True, color=('006100' if _all_ok else DKRED))
     cn = ws.cell(r, COL_NOTE)
     cn.fill = PatternFill('solid', fgColor='FFFF00')          # ผู้ใช้ 2026-12-01: พื้นเหลือง
-    cn.font = Font(name=FN, size=FS + 3, bold=True, color='FF0000')   # เล็กลงครึ่งหนึ่งจากรุ่นก่อน (15 → 12)
+    cn.font = Font(name=FN, size=10, bold=True, color='FF0000')       # ผู้ใช้ 2026-12-01: ขนาด 10
     cn.alignment = Alignment(wrap_text=True, vertical='center', horizontal='center')
-    ws.row_dimensions[r].height = 99
+    # ผู้ใช้ 2026-12-01: ความสูงแถวยอดรวมพอดีตัวหนังสือ (เดิม 99) — ประมาณจำนวนบรรทัดของช่องที่ยาวที่สุด
+    import math
+    def _nl(cc):
+        t = str(cc.value or '')
+        if not t:
+            return 0
+        sz = (cc.font.sz if cc.font is not None and cc.font.sz else FS)
+        w = ws.column_dimensions[get_column_letter(cc.column)].width or 10
+        n = len(re.sub(r'[ัิ-ฺ็-๎]', '', t))          # สระบน/ล่าง ไม่กินที่
+        return math.ceil(n * sz / 11.0 * 0.95 / max(w - 1, 1)) * sz * 1.4
+    _tot_r, _tot_n = r, len(trow)        # ตั้งความสูงหลังกำหนดความกว้างคอลัมน์ (ท้ายฟังก์ชัน)
     r += 1
 
     # ───────── แถวสรุป (row 2) + legend (row 3) ─────────
@@ -3163,6 +3173,7 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
     width[1] = 14   # B = B/L NO.
     for j, w in enumerate(width, 1):
         ws.column_dimensions[get_column_letter(j)].width = w
+    ws.row_dimensions[_tot_r].height = max(18, max(_nl(ws.cell(_tot_r, j)) for j in range(1, _tot_n + 1)) + 4)
     ws.auto_filter.ref = f'A4:{get_column_letter(NC)}{data_last}'
     for rr in range(5, data_last + 1):
         ws.row_dimensions[rr].height = 26
