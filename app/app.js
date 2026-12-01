@@ -91,7 +91,7 @@ def _table(path):
             x = ws.cell(r, c)
             rgb = (x.fill.fgColor.rgb or '')[-6:] if x.fill is not None and x.fill.fill_type == 'solid' and isinstance(x.fill.fgColor.rgb, str) else ''
             col = (x.font.color.rgb or '')[-6:] if x.font is not None and x.font.color is not None and isinstance(x.font.color.rgb, str) else ''
-            cells.append({'v': '' if x.value is None else str(x.value), 's': _FILL.get(rgb.upper(), ''), 'bad': col.upper() == 'B00000'})
+            cells.append({'v': '' if x.value is None else str(x.value), 's': _FILL.get(rgb.upper(), ''), 'bad': col.upper() == 'B00000', 'note': col.upper() == 'FF0000'})
         rows.append(cells)
     return json.dumps({'head': head[:n], 'rows': rows, 'vessel': ws.cell(2, 1).value or ''}, ensure_ascii=False)
 `);
@@ -233,7 +233,7 @@ _m.save('/work/input/ENTER.pdf')
 
   function tr(cells, cls) {
     return `<tr class="${cls || ''}">` + cells.map((c, j) =>
-      `<td class="${[c.s, c.bad ? 'bad' : '', table._cls[j]].join(' ').trim()}">${esc(c.v)}</td>`).join('') + '</tr>';
+      `<td class="${[c.s, c.bad ? 'bad' : '', c.note ? 'note' : '', table._cls[j]].join(' ').trim()}">${esc(c.v)}</td>`).join('') + '</tr>';
   }
   function drawRows() {
     const q = $('search').value.trim().toLowerCase(), only = $('onlyBad').checked;

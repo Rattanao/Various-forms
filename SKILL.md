@@ -487,6 +487,8 @@ lines that start left of the FreeText box. Forwarder test: every forwarder 0 dif
 - TOTAL row (user 2026-12-01): the CONTAINER cells show the count only (`46 ตู้`), with no container list. The note
   cell always holds the fixed warning `*หากคุณไม่ตรวจซ้ำ ความผิดพลาดเกิดจากตัวคุณ*` in large bold red
   (`TOTAL_NOTE` in build_edi.py). A total that does not match still shows in the red PKG / G.W. / MEAS. cells of that row.
+  Same font as `✔ ผ่าน` (bold), only bigger; the website shows it the same way (`td.note`). The PKG. (package type)
+  cells of the TOTAL row are left empty; TOTAL PKG keeps the number.
 
 ## When a bundle has a form this does not read
 

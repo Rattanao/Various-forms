@@ -78,6 +78,8 @@
   td.navy { background: var(--navy) !important; color: #fff; font-weight: 700; }
   td.bad { font-weight: 700; color: #b00000; }
   tr.total td { border-top: 3px solid var(--navy); font-weight: 700; }
+  /* คำเตือนถาวรในหมายเหตุแถวยอดรวม: ฟอนต์เดียวกับ 'ผ่าน' (ตัวหนา) แต่ใหญ่กว่า สีแดง */
+  td.note { color: #ff0000 !important; font-weight: 700; font-size: 1.35em; text-align: center; vertical-align: middle; }
   th.s0, td.s0 { position: sticky; left: 0; z-index: 2; min-width: 150px; max-width: 150px; }
   th.s1, td.s1 { position: sticky; left: 150px; z-index: 2; min-width: 140px; box-shadow: 2px 0 0 var(--line); }
   th.s0, th.s1 { z-index: 4; }
@@ -132,6 +134,6 @@
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-<script src="app/app.js?v=20261130b"></script>
+<script src="app/app.js?v=20261201a"></script>
 </body>
 </html>

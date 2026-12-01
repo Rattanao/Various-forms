@@ -3092,8 +3092,8 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
             # ผู้ใช้ 2026-12-01: แถวยอดรวมแสดงแค่จำนวนตู้ ไม่ต้องกระจายเลขตู้
             f"{len(TOT['cte'])} ตู้", f"{len(TOT['ctm'])} ตู้",
             f"STATUS ไม่ตรง {TOT['st_bad']} B/L", f"STATUS ไม่ตรง {TOT['st_bad']} B/L",
-            TOT['pe'], _pk(TOT['pke']),
-            TOT['pm'], _pk(TOT['pkm']),
+            TOT['pe'], '',                     # ผู้ใช้ 2026-12-01: ช่อง PKG. (ชนิดหีบห่อ) ในแถวยอดรวมเว้นว่าง
+            TOT['pm'], '',
             f"{TOT['ge']:,.3f}", f"{TOT['gm']:,.3f}",
             f"{TOT['me']:,.3f}", f"{TOT['mm']:,.3f}",
             '', '', '', '',
