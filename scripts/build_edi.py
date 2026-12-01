@@ -3133,8 +3133,8 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
     ws.cell(r, 1).fill = f_grn if _all_ok else f_red
     ws.cell(r, 1).font = Font(name=FN, size=FS, bold=True, color=('006100' if _all_ok else DKRED))
     cn = ws.cell(r, COL_NOTE)
-    cn.fill = PatternFill('solid', fgColor='FFFFFF')
-    cn.font = Font(name=FN, size=FS + 6, bold=True, color='FF0000')
+    cn.fill = PatternFill('solid', fgColor='FFFF00')          # ผู้ใช้ 2026-12-01: พื้นเหลือง
+    cn.font = Font(name=FN, size=FS + 3, bold=True, color='FF0000')   # เล็กลงครึ่งหนึ่งจากรุ่นก่อน (15 → 12)
     cn.alignment = Alignment(wrap_text=True, vertical='center', horizontal='center')
     ws.row_dimensions[r].height = 99
     r += 1
