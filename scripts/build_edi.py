@@ -2142,8 +2142,11 @@ def parse_enter_layout_d(doc, bl_re, ent_annot):
             mq = _LD_QTY_RE.match(qty_line)
             pkgs = int(mq.group(1).replace(',', '')) if mq else None
             pkgtype = mq.group(2).strip() if mq else ''
-            cm = CONT_RE.search(cont_line)
-            cont = cm.group(0) if cm else ''
+            # ตู้ที่ 2 ขึ้นไปพิมพ์ใต้ 'Cont No :' บรรทัดละตู้ (AGN job-06 หน้า 28) — เก็บทุกตู้ในคอลัมน์เดียวกัน
+            cy = next((y for y, x, t in band if x < _LD_BL_X_MAX and re.search(r'Cont\s*No', t, re.I)), None)
+            cs = list(dict.fromkeys(c for y, x, t in sorted(band) if cy is not None and y >= cy - 1
+                                    and x < _LD_BL_X_MAX for c in CONT_RE.findall(t)))
+            cont = ';'.join(cs)
 
             rec = ent_annot.get(bl, {})
             combined = f'{marks} {desc}'.strip()
@@ -2703,7 +2706,8 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
         # ENTER บางฟอร์ม (Union World) ระบุหลายตู้ต่อ B/L — ถ้ามีมากกว่า 1 ตู้ต้องตรงกับ MANIFEST ครบทุกตู้
         e_cs = sorted(set(CONT_RE.findall(e['cont'] or '')))
         e_c = ';'.join(e_cs)
-        cont_ok = (set(e_cs) == set(m['cont'])) if len(e_cs) > 1 else bool(e_c and e_c in m['cont'])
+        # จำนวนตู้ต้องเท่ากันด้วย — ENTER 1 ตู้ แต่ MF 2 ตู้ = ไม่ตรง (ผู้ใช้ 2026-12-01, CHBA HASLC00000000000)
+        cont_ok = bool(e_cs) and set(e_cs) == set(m['cont'])
         mk(5, cont_ok); mk(6, cont_ok)
         if not cont_ok:
             notes.append(f"CONTAINER ไม่ตรง (ENTER: {e_c or ('ไม่ระบุใน ENTER' if MF_ORDER else '-')} / "

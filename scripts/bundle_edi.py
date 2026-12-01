@@ -2552,10 +2552,31 @@ def _ocr_bl(lines, man_bls):
     return top.pop() if len(top) == 1 else None
 
 
+def _iso6346_ok(c):
+    """เลขตู้ 11 ตัวที่ check digit (ตัวสุดท้าย) ถูกต้องตาม ISO 6346"""
+    v = {ch: n for ch, n in zip('ABCDEFGHIJKLMNOPQRSTUVWXYZ', [10, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 23, 24, 25, 26,
+                                                               27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38])}
+    if not re.fullmatch(r'[A-Z]{4}\d{7}', c):
+        return False
+    tot = sum((v.get(ch) if ch.isalpha() else int(ch)) * 2 ** i for i, ch in enumerate(c[:10]))
+    return tot % 11 % 10 == int(c[10])
+
+
+# ตัวที่ OCR อ่านเลขผิดได้หลายแบบ — เลือกแบบที่ check digit ถูก ('ABCU00S000ø' = TRHU0000000, S คือ 6 — job-06 หน้า 179)
+_OCR_CONT_ALT = {'S': '56', 's': '56', 'B': '86', 'g': '96', 'G': '60', 'Z': '27'}
+
+
 def _ocr_cont_fix(t):
     """เลขตู้จาก OCR ที่เลข 0 มีขีดถูกอ่านเป็น e/ø ('JPHU25eø588' → 'JPHU0000000')"""
-    return re.sub(r'([A-Z]{3}[UJZ])([0-9eoOØøDQIl|]{7})(?![0-9A-Za-z])',
-                  lambda m: m.group(1) + m.group(2).translate(_OCR_DIGIT), t)
+    def fix(m):
+        d = m.group(2).translate(_OCR_DIGIT)
+        alts = [_OCR_CONT_ALT.get(ch, ch) for ch in d]
+        if all(len(a) == 1 for a in alts):
+            return m.group(1) + d
+        import itertools
+        ok = [m.group(1) + ''.join(c) for c in itertools.product(*alts) if _iso6346_ok(m.group(1) + ''.join(c))]
+        return ok[0] if len(ok) == 1 else m.group(0)
+    return re.sub(r'([A-Z]{3}[UJZ])([0-9eoOØøDQIl|SsBgGZ]{7})(?![0-9A-Za-z])', fix, t)
 
 
 def _needs_ocr(kind, lines, man_bls):

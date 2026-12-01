@@ -427,6 +427,12 @@ lines that start left of the FreeText box. Forwarder test: every forwarder 0 dif
 ## Comparison rules of this skill
 
 - Containers use ISO 6346 `[A-Z]{3}[UJZ]\d{7}` so SHIPMENT IDs and B/L tails are not taken.
+- **CONTAINER = same set and same count** (2026-12-01, user: CHBA HASLC00000000000 — ENTER `40HCx1` /
+  `HLHU0000000(40HC)`, MF 2 containers, was ✔). Before, one ENTER container that was one of the MF containers
+  passed; now ENTER must list every MF container (`build_edi.py` CONTAINER block). Readers fixed so they really
+  read every container: AGN layout D keeps every container printed under `Cont No :` (2nd one on the next line,
+  job-06 p28); OCR container digits that can be two numbers (`S` = 5/6, `B` = 8/6, `g`, `G`, `Z`) are chosen by
+  the ISO 6346 check digit (`ABCU00S000ø` = TRHU0000000, job-06 p179).
 - Lines drawn by a FreeText annotation are recognised by its rectangle (a real marks line that repeats the
   annotation text is kept). Red text the customer typed on the PDF = the customer's real instruction
   (STATUS, DG, REEFER, consignee correction, containers).
