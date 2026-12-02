@@ -119,6 +119,12 @@ so the page is the root `index.html` (+ `.nojekyll`); keep `docs/index.html` ide
 `run-check-edi.bat` (asks SHED, writes `output/EDI-<date-time>.xlsx`), `requirements.txt`, `.gitignore`
 (input/, output/, tests/, *.xls, *.xlsx, *.pdf never go up).
 
+**job-12 (2026-12-02, SAWASDEE BALTIC 2619S, BKK):** 1 MF (22 B/Ls) + 1 ENTER PDF of 24 pages: Maxtop (2), ARRIVAL
+NOTICEs with red boxes / highlights, 1 scan with red boxes + pen ticks, VELO GLOBAL, EMPIRE (TABLE), CRANE, LOGWIN (2),
+QUANTERM, a customer's own letter. Real points: 1100832 ENTER 1200 BOXES vs MF CARTON; 1100828 Logwin sheet gives no
+container; 1102011 ENTER 25.0000 CBM vs MF 0.000 (REEFER -18); scan 1007398 (OCR: consignee name misread by OCR, the
+package count under the box line is lost, pen tick on MEAS.).
+
 **job-11 (2026-12-01, TS CHIBA 2625S, LCH):** 1 MF (34 B/Ls) + 1 ENTER PDF of 32 pages: ARRIVAL NOTICEs with
 red boxes, Union World, CONNEXT LOG, ALISPED, ASAP, CHU KONG, TRIPLE I, H.I.T. INTERCON (AGN), ACCORD PILOT, Buddy
 Freight, ITI, H2O, 3 scans (Xyz letter scan). Real points: 4 MF B/Ls without ENTER; 1101546A consignee
@@ -304,6 +310,14 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | Customer typed `Enter BL cargo movement 7 /cy` on the B/L (to Laos) | `CARGO MOVEMENT n` anywhere in ENTER text = ENTER movement → Laos rule compares it | 2026-11-30 (job-08 p10) |
 | MF CONSIGNEE = name + address (`ABC CO.,LTD. (street, town, MYANMAR) …`), ENTER name only | ENTER name that starts the MF consignee = match (note shows the address) | 2026-11-30 (job-08 p6) |
 | ENTER gives no MEAS. and MF MEAS. = 0.000 | match (nothing on either side) | 2026-11-30 (job-08 p1) |
+| **Maxtop Logistics** `AMENDMENT OF MANIFEST` (MARKS / NO OF P’ KGS. / DESCRIPTION OF GOODS; under it `CONSIGNEE NAME:`, `STATUS :` `CY/CY`, `CONTANIER NO.:`, `GW :`, `CBM :`) | was taken as an ARRIVAL NOTICE because the description says `SHIPPER'S LOAD & COUNT` → an AMENDMENT OF MANIFEST page without ARRIVAL NOTICE / BILL OF LADING / PORT OF LOADING / PLACE OF RECEIPT is not BLFORM; profile `MAXTOP` | 2026-12-02 (job-12 p1-2) |
+| **VELO GLOBAL** `AMEND MANIFEST` (B/L NO. / MARKS & NOS. / PACKAGES / CONTENTS / CONSIGNEE / WEIGHT / MEAS.; container + `CONTAINER NO : 1*40` in the CONSIGNEE column) | profile `VELO GLOBAL` | 2026-12-02 (job-12 p10) |
+| **CRANE WORLDWIDE** `แจ้ง ENTER` (MARK / DESCRIPTION OF GOODS + NO.PACKAGES / GROSS WEIGHT/MEAS / CONSIGNEE; red FreeText containers) | profile `CRANE WORLDWIDE`; **white text on a white background is dropped** (hidden `LIMITED / BANGKOK / PM…` under MARK), unless it sits on a dark filled cell | 2026-12-02 (job-12 p14) |
+| **LOGWIN** `Sea Import Cargo Manifest` (grey label bars, value under each label; CONTAINER row may be empty) | profile `LOGWIN`: `blocks` (split 300) + new **`bfirst`** (the first WEIGHT / VOLUME label wins; the CONTAINER row repeats them) | 2026-12-02 (job-12 p15, 17) |
+| **QUANTERM** `AMENDMENT OF MANIFEST` (`CY/CY` alone top right; `CNEE : …` on the same line as `CBM. = 70.000`) | profile `QUANTERM` | 2026-12-02 (job-12 p18) |
+| **Customer's own letter** `ENTER CONSIGNEE :` ( `CONSIGNEE :` / `MARK :` / `QUANTITY :` / `DESCRIPTION :` on several lines / `GROSS WEIGHT : …KGS / …CBM.` / `TERM : CY ลากตู้ …`) | profile `ENTER CONSIGNEE LETTER` (`blocks`); DESC temperature text `TEMPERATURE OF -18 DEGREES OF CELSIUS.` removed on both sides | 2026-12-02 (job-12 p22) |
+| ARRIVAL NOTICE: red FreeText `Confirmed CY.` | STATUS CY | 2026-12-02 (job-12 p19) |
+| OCR thousands split by a space (`17 760.eae KGS`) | read as 17,760.000 | 2026-12-02 (job-12 p6) |
 | **H2O LOGISTICS** `AMENDMENT` (looks like AGN, so it is routed SHARED_AGN, but the B/L CHANGE NO. cell is empty — B/L + container + size are a red FreeText under the table; `G.W 15400 KGS.` / `24 M3.`; `***CY/CY ***`) | any SHARED record with no package count and no G.W. falls back to the page's profile (`H2O LOGISTICS`, `gap` 40 stops before the total row); a STATUS made only of B/L number + containers + size (`20ล`) is not a STATUS | 2026-12-01 (job-11 p31) |
 | **ASAP LOGISTICS** (labels CONSIGNEE NAME / DESCRIPTION OF GOODS / SHIPPING MARK with values below; right side `NO. OF P'KGS: 2,520 CARTONS`, `G.W. :`, `MEAS :`, red `STATUS = CY`) | profile `ASAP LOGISTICS`: `blocks` (split 250) + new `bstop` (stop reading values at `WE HEREBY` / `FROM :`) + `rx` (blocks profiles now also run `rx`) | 2026-12-01 (job-11 p18) |
 | **ITI LOGISTICS** (MARKS AND NUMBERS / No. of Pkg(s) / Description / Gross Weight / Volume; `CONSIGNEE : …` row under the header; `** STATUS : CY **`) | profile `ITI LOGISTICS` (the CONSIGNEE row is skipped from MARKS) | 2026-12-01 (job-11 p29) |

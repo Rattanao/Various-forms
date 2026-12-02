@@ -49,7 +49,8 @@ be = _load_shared()
 CONT2_RE = re.compile(r'(?<![A-Z])[A-Z]{3}[UJZ]\d{7}')
 BL_TXT_RE = re.compile(r'HASL[A-Z]\d{8,}[A-Z]?')
 BL_IN_TXT_RE = re.compile(r'HASL[A-Z]\d{8,11}[A-Z]?(?![A-Za-z0-9])')   # ในข้อความที่มีช่องว่าง
-STATUS_KW = re.compile(r'STATUS|ลากตู้|ตู้ลาก|ลากตต|เปิดตู้|ขนส่ง|\bCFS\b', re.I)
+# 'Confirmed CY.' FreeText สีแดงบน ARRIVAL NOTICE = STATUS CY (SWBT p.19 2026-12-02)
+STATUS_KW = re.compile(r'STATUS|ลากตู้|ตู้ลาก|ลากตต|เปิดตู้|ขนส่ง|\bCFS\b|\bCONFIRMED\s+(?:CY|CFS)\b', re.I)
 PKG_WORD_RE = re.compile(r'^(?:WOODEN\s+)?(PALLETS?|PLTS?|CARTONS?|CTNS?|CASES?|BOX(?:ES)?|BOX\(ES\)|PACKAGES?|PKGS?|IBCS?|PAILS?|'
                          r'SETS?|ROLLS?|REELS?|DRUMS?|BAGS?|BALES?|CRATES?|UNITS?|PIECES?|BUNDLES?|SKIDS?)\b', re.I)
 REEFER_RE = re.compile(r'(?:MINUS|-)\s*(\d{1,2}(?:\.\d)?)\s*(?:DEG|DEGREES|°|\'\s*C)', re.I)
@@ -77,8 +78,18 @@ def _unrotate(pg, rot, x0, y0, x1, y1):
 def page_lines(pg):
     rot = page_rot(pg)
     out = []
+    dark = None
     for b in pg.get_text('dict')['blocks']:
         for l in b.get('lines', []):
+            # ข้อความสีขาวบนพื้นขาว = มองไม่เห็น (CRANE WORLDWIDE: 'LIMITED / BANGKOK / PM…' ใต้ MARK — SWBT 2026-12-02)
+            # ตัดทิ้ง ยกเว้นอยู่บนพื้นสีเข้ม (หัวตารางสีกรมท่า)
+            if l['spans'] and all(sp.get('color') == 0xFFFFFF for sp in l['spans'] if sp['text'].strip()):
+                if dark is None:
+                    dark = [d['rect'] for d in pg.get_drawings() if d.get('fill') and sum(d['fill'][:3]) < 2.4]
+                bx = l['bbox']
+                cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
+                if not any(r.x0 <= cx <= r.x1 and r.y0 <= cy <= r.y1 for r in dark):
+                    continue
             # '。' (U+3002) ใช้แทนช่องว่างใน PDF บางไฟล์ ('SHIPPER'S。LOAD') — ถือเป็นช่องว่าง
             t = ''.join(s['text'] for s in l['spans']).replace('。', ' ').strip()
             # ชั้นข้อความ OCR ของเครื่องสแกนอ่าน ' เป็น I ('SHIPPERIS LOAD') — ป้ายสำคัญของ ARRIVAL NOTICE
@@ -343,7 +354,9 @@ def page_kind(pg, lines):
         return 'RIDER'                   # ใบแนบที่รายละเอียดมี 'SHIPPER'S LOAD, COUNT & SEAL' ก็ยังเป็น RIDER (SWIC p.7)
     if 'MARK&NO.' in ns and 'CNTR:' in ns and 'B/LNO.:' in ns:
         return 'MARKNO'
-    if "SHIPPER'SLOAD" in ns:
+    # จดหมาย AMENDMENT OF MANIFEST ที่คำบรรยายสินค้ามี 'SHIPPER'S LOAD & COUNT' (Maxtop — SWBT 2026-12-02) ไม่ใช่ใบ B/L
+    if "SHIPPER'SLOAD" in ns and not ('AMENDMENTOFMANIFEST' in ns and not any(
+            k in ns for k in ('ARRIVALNOTICE', 'BILLOFLADING', 'PORTOFLOADING', 'PLACEOFRECEIPT'))):
         return 'BLFORM'
     up = [l['t'].upper() for l in lines]
     if any(u in ('CONSIGNEE',) for u in up) and any(u.startswith('QUANTITY') for u in up) \
@@ -1035,6 +1048,48 @@ def _label_value(lines, pat):
 # แต่ละบรรทัดใต้หัวตารางลงคอลัมน์ตาม "จุดกึ่งกลาง" ของบรรทัด เทียบกับเส้นแบ่งกึ่งกลางระหว่างหัวคอลัมน์ที่ติดกัน
 # (หัวคอลัมน์มักพิมพ์กึ่งกลางช่อง ส่วนข้อมูลชิดซ้าย — ใช้ x ซ้ายตรง ๆ จะตกผิดช่อง)
 FORM_PROFILES = [
+    # ── SAWASDEE BALTIC 2619S (SWBT, 2026-12-02, BKK) ──
+    # Maxtop 'AMENDMENT OF MANIFEST': ตาราง MARKS / NO OF P’ KGS. / DESCRIPTION OF GOODS ; ใต้ตาราง 'CONSIGNEE NAME:' /
+    # 'STATUS :' + 'CY/CY' (คนละบรรทัด) / 'CONTANIER NO.:' / 'GW : … KGS' / 'CBM : … CBM'
+    {'name': 'MAXTOP', 'sig': r'Maxtop\s+Logistics',
+     'hdr': {'MARKS': 'MARKS', 'NO OF P’ KGS.': 'PKG', 'DESCRIPTION OF GOODS': 'DESC'},
+     'rx': {'CONS': r'^CONSIGNEE\s*NAME\s*:\s*(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$',
+            'CONT': r'^CONTA\w*\s*NO\.?\s*:\s*(.+)$', 'GW': r'^GW\s*:\s*([\d,]+\.?\d*)', 'MEAS': r'^CBM\s*:\s*([\d,]+\.?\d*)'},
+     'skip': r'^("?SHIPPER.S\s+LOAD|SAID\s+TO\s+CONTAIN)', 'stop': r'^CONSIGNEE\s*NAME'},
+    # VELO GLOBAL 'AMEND MANIFEST' — ตาราง B/L NO. / MARKS & NOS. / PACKAGES / CONTENTS(DESCRIPTION) / CONSIGNEE / WEIGHT / MEAS.
+    # ในคอลัมน์ CONSIGNEE มี 'CONTAINER NO : 1*40' + เลขตู้ ; 'STATUS : CY/CY' ในคอลัมน์ CONTENTS
+    {'name': 'VELO GLOBAL', 'sig': r'VELO\s+GLOBAL\s+LOGISTICS',
+     'hdr': {'B/L NO.': 'BL', 'MARKS & NOS.': 'MARKS', 'PACKAGES': 'PKG', 'CONTENTS': 'DESC', 'CONSIGNEE': 'CONS',
+             'WEIGHT': 'GW', 'MEAS.': 'MEAS'},
+     'rx': {'STATUS': r'^STATUS\s*:\s*(.+)$', 'CONT': r'^([A-Z]{3}[UJZ]\d{7})$'},
+     'skip': r'^(CONTAINER\s*NO|[A-Z]{3}[UJZ]\d{7}$|DESCRIPTION$|KGS$|CBM$)', 'stop': r'^(STATUS|TOTAL)'},
+    # CRANE WORLDWIDE 'แจ้ง ENTER' — ตาราง MARK / DESCRIPTION OF GOODS + NO.PACKAGES (คอลัมน์เดียว) / GROSS WEIGHT/MEAS /
+    # CONSIGNEE ; '"STATUS : ลากตู้' ในตาราง ; เลขตู้เป็น FreeText สีแดงใต้ตาราง
+    {'name': 'CRANE WORLDWIDE', 'sig': r'CRANE\s+WORLDWIDE\s+LOGISTICS',
+     'hdr': {'MARK': 'MARKS', 'DESCRIPTION OF GOODS': 'QTYDESC', 'GROSS WEIGHT/MEAS': 'GW', 'CONSIGNEE': 'CONS'},
+     'rx': {'STATUS': r'^"?\s*STATUS\s*:\s*(.+)$', 'MEAS': r'([\d,]+\.\d+)\s*CBM'},
+     'skip': r'^NO\.\s*PACKAGES$', 'stop': r'^"?\s*(STATUS|จ่ายเงิน)'},
+    # LOGWIN 'Sea Import Cargo Manifest' — ป้ายแถบเทา ค่าอยู่ใต้ป้าย (CONSIGNEE / GOODS DESCRIPTION / MARKS AND NUMBERS /
+    # PACKAGES ซ้าย ; MBL Number / STATUS / WEIGHT / VOLUME ขวา) ; แถว CONTAINER อาจว่าง
+    {'name': 'LOGWIN', 'sig': r'Sea\s+Import\s+Cargo\s+Manifest',
+     'blocks': {'CONS': r'^CONSIGNEE$', 'DESC': r'^GOODS\s+DESCRIPTION$', 'MARKS': r'^MARKS\s+AND\s+NUMBERS$',
+                'PKG': r'^PACKAGES$', 'STATUS': r'^STATUS$', 'GW': r'^WEIGHT$', 'MEAS': r'^VOLUME$',
+                'CONT': r'^CONTAINER$', 'X1': r'^Carrier$', 'X2': r'^PLACE\s+OF\s+DELIVERY$', 'X3': r'^MBL\s+Number$',
+                'X4': r'^(SEAL|TYPE|PACKS)$'},
+     'split': 300, 'bstop': r'^Yours\s+Sincerely', 'bfirst': True},     # WEIGHT / VOLUME ซ้ำในแถว CONTAINER — ใช้ป้ายแรก
+    # QUANTERM 'AMENDMENT OF MANIFEST' — 'CY/CY' ลอยมุมขวาบน ; 'CNEE' / ': CUSTOMER-Q …' บรรทัดเดียวกับ 'CBM. = 70.000'
+    {'name': 'QUANTERM', 'sig': r'QUANTERM\s+LOGISTICS',
+     'hdr': {'MARKS AND NOS.': 'MARKS', "NO.OF P'KGS": 'PKG', 'DESCRIPTION OF GOODS': 'DESC'},
+     'rx': {'STATUS': r'^((?:CY|CFS)\s*/\s*(?:CY|CFS))$', 'CONS': r'^:\s*(.+?)\s*$', 'GW': r'GW\.?\s*=\s*([\d,.]+)',
+            'MEAS': r'CBM\.?\s*=\s*([\d,.]+)', 'CONT': r'^CONTR\.?\s*(.+)$'},
+     'skip': r'^(GW\.|CBM\.)', 'stop': r'^(CNEE|WE\s+HEREBY)'},
+    # จดหมายที่ลูกค้าส่งเอง (ผู้รับสินค้า SWBT p.22) — ป้าย 'CONSIGNEE :' / 'MARK :' / 'QUANTITY :' / 'DESCRIPTION :' (หลายบรรทัด) /
+    # 'GROSS WEIGHT : 14,812.000KGS / 25.0000CBM.' ; 'TERM : CY ลากตู้ SEGU… 20RF'
+    {'name': 'ENTER CONSIGNEE LETTER', 'sig': r'\bENTER\s+CONSIGNEE\s*:.*\bTERM\s*:',
+     'blocks': {'CONS': r'^CONSIGNEE\s*:', 'MARKS': r'^MARK\s*:', 'PKG': r'^QUANTITY\s*:', 'DESC': r'^DESCRIPTION\s*:',
+                'GW': r'^GROSS\s+WEIGHT\s*:', 'STATUS': r'^TERM\s*:',
+                'X1': r'^(ENTER\s+CONSIGNEE|VESSEL|DATE|TO|ATTN|FM)\b'},
+     'rx': {'MEAS': r'([\d,]+\.\d+)\s*CBM'}},
     # ── TS CHIBA 2625S (CHBA, 2026-12-01, LCH) ──
     # H2O LOGISTICS 'AMENDMENT' (หน้าตาแบบ AGN แต่ช่อง B/L CHANGE NO. ว่าง — เลข B/L + ตู้อยู่ใน FreeText สีแดงใต้ตาราง)
     # ตาราง MARKS & NUMBERS / QUANTITY / DESCRIPTION / CONSIGNEE / GROSS WEIGHT ('G.W 15400 KGS.' + '24 M3.') ; '***CY/CY ***'
@@ -1397,7 +1452,7 @@ def _apply_blocks(pf, rec, body):
             same_row = abs(o['y'] - lab['y']) <= 6 and o['x'] > lab['x']
             if same_row or (lab['y'] + 2 < o['y'] < nxt - 2 and o['x'] >= lab['x'] - 5):
                 vals.append(o['t'].strip())
-        if vals:
+        if vals and not (pf.get('bfirst') and k in got):
             got[k] = vals
     if got.get('CONS'):
         rec['cons'] = company_name(got['CONS'])
@@ -2497,6 +2552,8 @@ def _ocr_num(t):
         return w
     # ตัวเลขที่ OCR แยกด้วยช่องว่างหลังจุด/จุลภาค ('55. eoeo', '49, øee' — SWDN 2026-11-27) → ต่อกลับ
     t = re.sub(r'(\d[.,])\s+(?=[\dØøeoOD]{2,}(?![A-Za-z]))', r'\1', t)
+    # หลักพันคั่นด้วยช่องว่าง ('17 760.eae KGS' = 17,760.000 — SWBT p.6)
+    t = re.sub(r'\b(\d{1,3})\s(?=[\dØøeoOD]{3}[.,][\dØøeoOD])', r'\1,', t)
     return ' '.join(fix(w) for w in t.split())
 
 
@@ -2789,8 +2846,9 @@ _DG_TOK = (r"\bUN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS\s*:?\s*\d(?:\.\d)?(?:\
 # ประโยค transit ท้าย DESC ('IN TRANSIT SHIPMENT FROM … TO MYANMAR …') — ตรวจในช่อง TRANSIT แล้ว
 _TR_TOK = r"\b(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT|CARGO\s+TRANSIT\s+TO)\b.*$"   # 'CARGO TRANSIT TO MYANMAR …' CHBA
 # คำสั่งอุณหภูมิตู้เย็นใน DESC — ตรวจในช่อง REEFER TEMP แล้ว
-_TEMP_TOK = (r"(?:(?:CONTAINER\s+)?TO\s+BE\s+SET\s+AT|TEMP(?:ERATURE)?\.?\s*[:=]?|SET\s+AT)\s*(?:MINUS|-|\+)?\s*\d+(?:\.\d+)?"
-             r"\s*(?:DEG(?:REES?)?\.?|°|')?\s*(?:C(?:ELSIUS)?)?\b")
+# 'TEMPERATURE OF -18 DEGREES OF CELSIUS.' (SWBT p.22 2026-12-02)
+_TEMP_TOK = (r"(?:(?:CONTAINER\s+)?TO\s+BE\s+SET\s+AT|TEMP(?:ERATURE)?\.?\s*(?:[:=]|OF)?|SET\s+AT)\s*(?:MINUS|-|\+)?\s*\d+(?:\.\d+)?"
+             r"\s*(?:DEG(?:REES?)?\.?|°|')?\s*(?:(?:OF\s+)?C(?:ELSIUS)?\.?)?(?![A-Z])")
 
 
 def apply_bundle_rules(MAN, ENT):
