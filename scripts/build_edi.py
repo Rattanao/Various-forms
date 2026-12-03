@@ -242,17 +242,32 @@ def compute_extra_checks(m, e):
                                m.get('shed_no', ''))
     raw = m.get('shed_no') or ''
     if not CHECK_SHED:
-        # ผู้ใช้ 2026-11-27: ไม่ตรวจ SHED ยกเว้น DG ที่ DISCHARGE LAEM CHABANG ต้องเป็น 2826 (MF มี CLASS/UN)
-        # ช่อง SHED (MANIFEST) แสดงค่าใน MF เสมอ ; ผิด = แดง '(ต้องเป็น 2826 — DG LAEM CHABANG)'
-        act = (re.search(r'\d{3,4}', raw) or [''])[0].zfill(4) if re.search(r'\d{3,4}', raw) else ''
-        if 'LAEM CHABANG' in (m.get('port_discharge') or '').upper() \
-                and re.search(r'CLASS|UN\s*\d', m.get('dg') or '', re.I):
-            ok = act == '2826'
-            out['shed'] = {'ok': ok, 'text': '-' if ok else (raw.strip() or '(ว่าง)') + '  (ต้องเป็น 2826 — DG LAEM CHABANG)',
-                           'note': None if ok else f"SHED NO. ไม่ตรง — DG ที่ DISCHARGE LAEM CHABANG ต้องเป็น 2826 "
+        # ผู้ใช้ 2026-11-27: ENTER ชุดรวมไม่ตรวจ SHED ทั่วไป ; ผู้ใช้ 2026-12-03 ตรวจเฉพาะ 6 กรณีนี้ (นอกนั้นเว้นว่าง):
+        #   THLKR 0332 / BMT 0110 / SCT 0302 / DG ที่ DISCHARGE LAEM CHABANG 2826 (MF มี CLASS/UN) /
+        #   LAOS 0124 และ USED ENGINE 0126 เฉพาะ DISCHARGE BANGKOK  (UNITHAI 0113 ไม่ตรวจ)
+        pd = (m.get('port_discharge') or '').upper()
+        mm_ = re.search(r'\d{3,4}', raw)
+        act = mm_.group(0).zfill(4) if mm_ else ''
+        exp2, lbl2 = '', ''
+        if 'THLKR' in pd:
+            exp2, lbl2 = '0332', 'THLKR'
+        elif 'BMT' in pd:
+            exp2, lbl2 = '0110', 'BMT'
+        elif 'SCT' in pd:
+            exp2, lbl2 = '0302', 'SCT'
+        elif 'LAEM CHABANG' in pd and re.search(r'CLASS|UN\s*\d', m.get('dg') or '', re.I):
+            exp2, lbl2 = '2826', 'DG LAEM CHABANG'
+        elif 'BANGKOK' in pd and dest_country in LAOS_NAMES:
+            exp2, lbl2 = '0124', 'LAOS ที่ DISCHARGE BANGKOK'
+        elif 'BANGKOK' in pd and has_used_engine:
+            exp2, lbl2 = '0126', 'USED ENGINE ที่ DISCHARGE BANGKOK'
+        if exp2:
+            ok = act == exp2
+            out['shed'] = {'ok': ok, 'text': '-' if ok else (raw.strip() or '(ว่าง)') + f'  (ต้องเป็น {exp2} — {lbl2})',
+                           'note': None if ok else f"SHED NO. ไม่ตรง — {lbl2} ต้องเป็น {exp2} "
                                                    f"(MANIFEST: {raw.strip() or '(ว่าง)'})"}
         else:
-            out['shed'] = {'ok': None, 'text': '', 'note': None}   # ผู้ใช้ 2026-11-27: SHED อื่นเว้นว่างไว้ก่อน
+            out['shed'] = {'ok': None, 'text': '', 'note': None}
     elif ok is None:
         out['shed'] = {'ok': None, 'text': '-', 'note': None}
     elif ok and lbl == 'SHED ที่แจ้ง':
@@ -2567,7 +2582,7 @@ HEAD = ['สรุปผลเร่งด่วน', 'B/L NO.',
         'MEAS. MTQ (ENTER)', 'MEAS. MTQ (MANIFEST)',
         'MARKS (ENTER)', 'MARKS (MANIFEST)',
         'DESC. (ENTER)', 'DESC. (MANIFEST)',
-        'REEFER TEMP', 'SHED (DG_M/F)', 'DG', 'TRANSIT/TRANSHIPMENT',
+        'REEFER TEMP', 'SHED (M/F)', 'DG', 'TRANSIT/TRANSHIPMENT',
         'ประเทศปลายทาง', 'CARGO MOVEMENT',
         'หมายเหตุ / จุดที่ไม่ตรงกัน']
 NC = len(HEAD)
@@ -3098,7 +3113,7 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
             f"{TOT['me']:,.3f}", f"{TOT['mm']:,.3f}",
             '', '', '', '',
             f"{TOT['reefer']} B/L", f"{TOT['dg']} B/L", f"{TOT['transit']} B/L",
-            f"SHED ไม่ตรง {TOT['shed_bad']} B/L" if CHECK_SHED else f"SHED DG ไม่ตรง {TOT['shed_bad']} B/L", f"ปลายทางไม่ตรง {TOT['dest_bad']} B/L",
+            f"SHED ไม่ตรง {TOT['shed_bad']} B/L", f"ปลายทางไม่ตรง {TOT['dest_bad']} B/L",
             f"MOVEMENT ไม่ตรง {TOT['mv_bad']} / ต้องตรวจ {TOT['mv_review']} B/L",
             f"TAX ID ไม่ตรง {TOT['tax_bad']} B/L",
             # ผู้ใช้ 2026-12-01: หมายเหตุแถวยอดรวม = ข้อความเตือนถาวร ตัวหนาสีแดง (ยอดไม่ตรงยังเห็นจากช่องแดงในแถวนี้)
@@ -3157,7 +3172,7 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
     c3 = ws.cell(3, 1, "สี: ขาว=ไม่ผิด | เขียว=ผ่าน (ช่องสรุป) | แดง ⚠=ไม่ตรง/จุดเร่งด่วน | ส้ม=ต้องยืนยัน | "
                         + ("เหลืองเข้ม (ช่อง B/L NO.)=ไม่มี ENTER เทียบ ; เรียงตาม MF" if MF_ORDER else "เหลือง=ไม่มี ENTER เทียบ") + "    ||    "
                         "STATUS: CY,CY/CY,FCL,ลากตู้=CY ; LCL,ขน(ส่ง)=LCL ; CFS,LCL/CFS,เปิดตู้=LCL/CFS    ||    "
-                        + ("SHED: ตรวจเฉพาะ DG ที่ DISCHARGE LAEM CHABANG = 2826 ; DG: CLASS/UN ตรงกันครบ = ไม่เตือน (ENTER ไม่ระบุ CLASS/UN = เตือน) ; REEFER: TEMP ตรงกัน = ไม่เตือน "
+                        + ("SHED: ตรวจเฉพาะ THLKR=0332, BMT=0110, SCT=0302, DG ที่ DISCHARGE LAEM CHABANG=2826, LAOS/USED ENGINE ที่ DISCHARGE BANGKOK=0124/0126 ; DG: CLASS/UN ตรงกันครบ = ไม่เตือน (ENTER ไม่ระบุ CLASS/UN = เตือน) ; REEFER: TEMP ตรงกัน = ไม่เตือน "
                            "แต่ MF ไม่มี VENT = เตือน    ||    " if not CHECK_SHED else
                            f"SHED NO.: ต้องเป็น {EXPECTED_SHED} ทุก B/L (ตรง = -) ยกเว้น LAOS=0124 "
                            "(DISCHARGE BANGKOK)    ||    " if EXPECTED_SHED else

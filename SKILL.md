@@ -35,6 +35,12 @@ skill is the single home for all of them.
     is not wrong → `-` (note keeps `TRANSIT ตรงกันและถูกต้องตามกฎ (…)`); otherwise red as before.
   - SHED / ประเทศปลายทาง / CARGO MOVEMENT / TAX ID: correct = `-` (SHED is always `-`, not checked); real value
     only when wrong / to check — same as the other forwarder checks.
+- **User rule 2026-12-03 (replaces the DG-only rule below): SHED is checked in 6 cases only**
+  ("0126/0124, 0332/0110/0302/2826(LCH) นอกเหนือจากนี้ไม่ต้อง"): port of discharge THLKR = 0332, BMT = 0110, SCT = 0302;
+  DG (MF has CLASS/UN) at DISCHARGE LAEM CHABANG = 2826; LAOS at DISCHARGE BANGKOK = 0124; USED ENGINE at DISCHARGE
+  BANGKOK = 0126. UNITHAI 0113 and every other B/L: not checked (cell blank). Correct = `-`, wrong = red
+  `<MF value>  (ต้องเป็น … — <case>)`. Column renamed `SHED (M/F)`; TOTAL row `SHED ไม่ตรง n B/L`. No test job has
+  THLKR / BMT / SCT / LAOS / USED ENGINE, so the cases were tested with sample records (all 6 + UNITHAI + other = blank).
 - **User rule (2026-11-27, later): SHED is checked for one case only — DG at DISCHARGE LAEM CHABANG must be 2826.**
   "เพิ่มกฎการตรวจ SHED 2826 DG สำหรับ DISCHARGE LAEM CHABANG เท่านั้น หาก M/F ปรากฏ dg class un แล้วใส่ shed ไม่ถูกให้
   แจ้งเตือน เพิ่มหัวข้อ SHED (MANIFEST) และหาก ENTER ไม่มี class un ให้แจ้งเตือน" →
