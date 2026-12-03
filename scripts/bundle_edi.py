@@ -2552,6 +2552,8 @@ def _ocr_num(t):
         return w
     # ตัวเลขที่ OCR แยกด้วยช่องว่างหลังจุด/จุลภาค ('55. eoeo', '49, øee' — SWDN 2026-11-27) → ต่อกลับ
     t = re.sub(r'(\d[.,])\s+(?=[\dØøeoOD]{2,}(?![A-Za-z]))', r'\1', t)
+    # 'UN: 3077' ที่ OCR อ่านเป็น 'IJN: 3077' (SWDN p.1 2026-12-03)
+    t = re.sub(r'\bI[JIl]N(?=\s*:?\s*\d{4}\b)', 'UN', t)
     # หลักพันคั่นด้วยช่องว่าง ('17 760.eae KGS' = 17,760.000 — SWBT p.6)
     t = re.sub(r'\b(\d{1,3})\s(?=[\dØøeoOD]{3}[.,][\dØøeoOD])', r'\1,', t)
     return ' '.join(fix(w) for w in t.split())

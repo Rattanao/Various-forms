@@ -125,6 +125,11 @@ so the page is the root `index.html` (+ `.nojekyll`); keep `docs/index.html` ide
 `run-check-edi.bat` (asks SHED, writes `output/EDI-<date-time>.xlsx`), `requirements.txt`, `.gitignore`
 (input/, output/, tests/, *.xls, *.xlsx, *.pdf never go up).
 
+**job-13 (2026-12-03, SAWASDEE DENPASAR recheck, LCH):** the same ENTER as job-07 with the corrected MF (X1/X2
+removed from DESC, MEAS. 0.000 where the customer did not box it, one PKG unit changed). Real points: FLEXIBAG vs
+FLEXITANK; one MF B/L without ENTER (MF unit BOX while its DESC says WOODEN CASES); two B/L numbers
+typed wrong in ENTER (an extra A, a missing digit). OCR rows only.
+
 **job-12 (2026-12-02, SAWASDEE BALTIC 2619S, BKK):** 1 MF (22 B/Ls) + 1 ENTER PDF of 24 pages: Maxtop (2), ARRIVAL
 NOTICEs with red boxes / highlights, 1 scan with red boxes + pen ticks, VELO GLOBAL, EMPIRE (TABLE), CRANE, LOGWIN (2),
 QUANTERM, a customer's own letter. Real points: 1100832 ENTER 1200 BOXES vs MF CARTON; 1100828 Logwin sheet gives no
@@ -316,6 +321,7 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | Customer typed `Enter BL cargo movement 7 /cy` on the B/L (to Laos) | `CARGO MOVEMENT n` anywhere in ENTER text = ENTER movement → Laos rule compares it | 2026-11-30 (job-08 p10) |
 | MF CONSIGNEE = name + address (`ABC CO.,LTD. (street, town, MYANMAR) …`), ENTER name only | ENTER name that starts the MF consignee = match (note shows the address) | 2026-11-30 (job-08 p6) |
 | ENTER gives no MEAS. and MF MEAS. = 0.000 | match (nothing on either side) | 2026-11-30 (job-08 p1) |
+| OCR `IJN: 3077` (UN read as IJN) | read as `UN: 3077`, so a scanned DG page is no longer warned as 'ENTER ไม่ระบุ UN' | 2026-12-03 (job-13 p1, also job-07) |
 | **Maxtop Logistics** `AMENDMENT OF MANIFEST` (MARKS / NO OF P’ KGS. / DESCRIPTION OF GOODS; under it `CONSIGNEE NAME:`, `STATUS :` `CY/CY`, `CONTANIER NO.:`, `GW :`, `CBM :`) | was taken as an ARRIVAL NOTICE because the description says `SHIPPER'S LOAD & COUNT` → an AMENDMENT OF MANIFEST page without ARRIVAL NOTICE / BILL OF LADING / PORT OF LOADING / PLACE OF RECEIPT is not BLFORM; profile `MAXTOP` | 2026-12-02 (job-12 p1-2) |
 | **VELO GLOBAL** `AMEND MANIFEST` (B/L NO. / MARKS & NOS. / PACKAGES / CONTENTS / CONSIGNEE / WEIGHT / MEAS.; container + `CONTAINER NO : 1*40` in the CONSIGNEE column) | profile `VELO GLOBAL` | 2026-12-02 (job-12 p10) |
 | **CRANE WORLDWIDE** `แจ้ง ENTER` (MARK / DESCRIPTION OF GOODS + NO.PACKAGES / GROSS WEIGHT/MEAS / CONSIGNEE; red FreeText containers) | profile `CRANE WORLDWIDE`; **white text on a white background is dropped** (hidden `LIMITED / BANGKOK / PM…` under MARK), unless it sits on a dark filled cell | 2026-12-02 (job-12 p14) |
