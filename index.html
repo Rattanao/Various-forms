@@ -44,6 +44,17 @@
   .opt input[type=text] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; width: 110px; }
   .opt label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; color: var(--text); }
   .rules { font-size: 14px; color: var(--muted); margin: 14px 0 0; line-height: 1.7; }
+  .guide { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 14px; }
+  .guide > summary { padding: 10px 14px; font-weight: 700; color: var(--navy); cursor: pointer; }
+  .guide details { border-top: 1px solid var(--line); }
+  .guide details > summary { padding: 9px 14px 9px 26px; cursor: pointer; font-weight: 600; color: var(--text); }
+  .guide details[open] > summary { background: var(--navy-soft); color: var(--navy); }
+  .guide ul { margin: 6px 0 10px; padding: 0 16px 0 46px; line-height: 1.7; color: var(--text); }
+  .guide code { background: var(--navy-soft); color: var(--navy); padding: 1px 6px; border-radius: 4px; }
+  .guide .hint { margin: 0; padding: 9px 14px; border-top: 1px solid var(--line); color: var(--red); font-weight: 600; }
+  .sw { padding: 0 6px; border-radius: 4px; font-weight: 600; }
+  .sw.red { background: #fdd7d7; color: #b00000; } .sw.org { background: #fce4d6; color: #9c0006; }
+  .sw.grn { background: #c6efce; color: #006100; } .sw.yel { background: #ffd966; color: #5a4500; }
   .rules code { background: var(--navy-soft); color: var(--navy); padding: 1px 6px; border-radius: 4px; }
   .msg { color: var(--red); font-weight: 600; margin-top: 10px; white-space: pre-line; }
   .prog { margin-top: 12px; }
@@ -104,15 +115,53 @@
       </div>
       <button id="run" disabled>ตรวจสอบ</button>
     </div>
-    <p class="rules">
-      แยกประเภทไฟล์ให้เองจากนามสกุล (ตั้งชื่ออะไรก็ได้) · .xls/.xlsx = MANIFEST, .pdf = ENTER (MF แบบ PDF ให้ตั้งชื่อขึ้นต้น MF หรือ MANIFEST) ·
-      แยก ENTER ทีละหน้า แล้วอ่านด้วยตัวอ่านของแต่ละฟอร์ม (ARRIVAL NOTICE, จดหมายแก้ไขของ forwarder หลายสิบแบบ, Sinotrans / LX Pantos / Shipco / Planet / Union World / AGN / Handle / Able / Quality / MAC-NELS / CMS / M INTER / DSV / LEO GLOBAL / KUEHNE + NAGEL ฯลฯ) ·
-      <b>ทุกช่องที่ ENTER ตรงกับ MANIFEST = <code>-</code></b> (ไม่ตรง = แสดงค่าจริง + สี ; หน้าสแกน OCR แสดงค่าไว้ให้ตรวจด้วยตา) · CY/CY-CY/FCL/ลากตู้ = <code>CY</code>, LCL/ขน = <code>LCL</code>, CFS/LCL-CFS/เปิดตู้ = <code>LCL/CFS</code> ·
-      <b>WOODEN CASE ≠ CASE, FLEXIBAG ≠ FLEXITANK</b> · ก่อน <b>AS PER ATTACHED SHEET</b> ตรวจ 30 ตัวอักษรแรก · กรอบแดง / ป้ายสี / ขีดเส้นใต้ของลูกค้า = สิ่งที่ลูกค้าแจ้ง ต้องเท่ากับ MF (MARKS / MEAS. ที่ไม่ได้ทำเครื่องหมาย = ไม่ได้แจ้ง ; ไม่มีเครื่องหมาย + ลูกค้าเขียน "ENTER ตามหน้า BL" = ตรวจทุกช่อง) ·
-      <b>DG</b> CLASS/UN ตรงกันครบ = ไม่เตือน (ENTER ไม่ระบุ CLASS/UN = เตือน) · <b>REEFER</b> TEMP ตรงกัน = ไม่เตือน แต่ MF ไม่มี VENT = เตือน · <b>TRANSIT</b> / ประเทศปลายทาง / CARGO MOVEMENT / TAX ID ถูกต้องตามกฎ = <code>-</code> · <b>SHED (DG_M/F)</b> ตรวจเฉพาะ DG ที่ DISCHARGE LAEM CHABANG = 2826 · แสดงทุก B/L ของ MF เรียงตาม MF — <b>ไม่มี ENTER = ช่อง B/L NO. สีเหลืองเข้ม</b> · <b>B/L ที่มีใน ENTER แต่ไม่มีใน MANIFEST</b> = วิกฤต ·
-      หน้าที่เป็นภาพสแกนอ่านด้วย OCR = สีส้ม ตรวจด้วยตา<br>
-      ไฟล์ถูกประมวลผลในเบราว์เซอร์ของคุณเท่านั้น ไม่มีการอัปโหลดไปที่ใด · ครั้งแรกต้องโหลดตัวประมวลผล (~40 MB) ใช้เวลาสักครู่
-    </p>
+    <p class="rules">ใส่ไฟล์ MF + ENTER แล้วกด <b>ตรวจสอบ</b> · ไฟล์ถูกประมวลผลในเบราว์เซอร์ของคุณเท่านั้น ไม่มีการอัปโหลด · ครั้งแรกต้องโหลดตัวประมวลผล (~40 MB) ใช้เวลาสักครู่</p>
+    <details class="guide">
+      <summary>📖 คู่มือ / กฎการตรวจ (กดเพื่อเปิด)</summary>
+      <details><summary>1. ไฟล์ที่ต้องใส่</summary><ul>
+        <li>แยกประเภทไฟล์ให้เองจากนามสกุล ตั้งชื่ออะไรก็ได้</li>
+        <li><b>.xls / .xlsx</b> = MANIFEST (MF) · <b>.pdf</b> = ENTER</li>
+        <li>MF แบบ PDF ให้ตั้งชื่อไฟล์ขึ้นต้นด้วย <b>MF</b> หรือ <b>MANIFEST</b></li>
+        <li>ใส่ได้หลายไฟล์ เช่น MF-CFS + MF_CY, ENTER หลายไฟล์ต่อกันเป็นชุดเดียว</li>
+      </ul></details>
+      <details><summary>2. โปรแกรมอ่าน ENTER อย่างไร</summary><ul>
+        <li>แยก ENTER ทีละหน้า แล้วอ่านด้วยตัวอ่านของแต่ละฟอร์ม: ARRIVAL NOTICE, จดหมายแก้ไขของ forwarder หลายสิบแบบ, Sinotrans / LX Pantos / Shipco / Planet / Union World / AGN / Handle / Able / Quality / MAC-NELS / CMS / M INTER / DSV / LEO GLOBAL / KUEHNE + NAGEL ฯลฯ</li>
+        <li>หน้าที่เป็นภาพสแกน อ่านด้วย OCR = <span class="sw org">สีส้ม</span> ตัวเลขอาจผิด ต้องตรวจด้วยตา</li>
+        <li>ข้อความสีแดงที่ลูกค้าพิมพ์บน PDF (STATUS, DG, REEFER, แก้ชื่อผู้รับ, เลขตู้) = คำสั่งจริงของลูกค้า</li>
+      </ul></details>
+      <details><summary>3. อ่านผลการตรวจ (สีและเครื่องหมาย)</summary><ul>
+        <li>ช่องที่ ENTER ตรงกับ MF = <code>-</code></li>
+        <li>ไม่ตรง = แสดงค่าจริงทั้งสองฝั่ง + <span class="sw red">สีแดง</span></li>
+        <li><span class="sw org">สีส้ม</span> = ต้องตรวจด้วยตา (OCR / อ่านไม่ชัด / ใบแนบที่ไม่อยู่ในชุด)</li>
+        <li><span class="sw grn">✔ ผ่าน</span> = ทุกช่องตรง</li>
+        <li>แสดงทุก B/L ของ MF เรียงตาม MF — <b>ไม่มี ENTER</b> = ช่อง B/L NO. <span class="sw yel">สีเหลืองเข้ม</span></li>
+        <li><b>B/L ที่มีใน ENTER แต่ไม่มีใน MANIFEST</b> = วิกฤต</li>
+        <li>แถวยอดรวม (TOTAL) เทียบ PKG / G.W. / MEAS. รวม และจำนวนตู้</li>
+      </ul></details>
+      <details><summary>4. STATUS</summary><ul>
+        <li>CY/CY · CY/FCL · ลากตู้ = <code>CY</code></li>
+        <li>LCL · ขน = <code>LCL</code></li>
+        <li>CFS · LCL-CFS · เปิดตู้ = <code>LCL/CFS</code></li>
+      </ul></details>
+      <details><summary>5. ตู้ · หีบห่อ · MARKS · DESC</summary><ul>
+        <li>เลขตู้ใน ENTER ต้องครบและจำนวนเท่ากับ MF (ENTER 1 ตู้ แต่ MF 2 ตู้ = ไม่ตรง)</li>
+        <li><b>WOODEN CASE ≠ CASE</b> · <b>FLEXIBAG ≠ FLEXITANK</b></li>
+        <li>ก่อนคำว่า <b>AS PER ATTACHED SHEET</b> ตรวจ 30 ตัวอักษรแรก</li>
+      </ul></details>
+      <details><summary>6. เครื่องหมายของลูกค้า (กรอบแดง / ป้ายสี / ขีดเส้นใต้)</summary><ul>
+        <li>สิ่งที่ลูกค้าทำเครื่องหมาย = สิ่งที่ลูกค้าแจ้ง ต้องเท่ากับ MF</li>
+        <li>MARKS ที่ไม่ได้ทำเครื่องหมาย = ไม่ได้แจ้ง (เตือน)</li>
+        <li>MEAS. ที่ไม่ได้ทำเครื่องหมาย = ไม่ได้แจ้ง → MF ต้องเป็น 0.000</li>
+        <li>ไม่มีเครื่องหมายเลย + ลูกค้าเขียน "ENTER ตามหน้า BL" = ตรวจทุกช่อง</li>
+      </ul></details>
+      <details><summary>7. DG · REEFER · TRANSIT · SHED</summary><ul>
+        <li><b>DG</b>: CLASS / UN ตรงกันครบ = ไม่เตือน · ENTER ไม่ระบุ CLASS / UN = เตือน</li>
+        <li><b>REEFER</b>: TEMP ตรงกัน = ไม่เตือน · MF ไม่มี VENT = เตือน</li>
+        <li><b>TRANSIT</b> / ประเทศปลายทาง / CARGO MOVEMENT / TAX ID ถูกต้องตามกฎ = <code>-</code></li>
+        <li><b>SHED (DG_M/F)</b> ตรวจเฉพาะ DG ที่ DISCHARGE LAEM CHABANG = 2826</li>
+      </ul></details>
+      <p class="hint">ทุกครั้งที่ใช้: ผลจากโปรแกรมช่วยหาจุดผิด — ต้องตรวจซ้ำด้วยตาเสมอ</p>
+    </details>
     <div class="prog hidden" id="prog"><span class="st" id="status"></span><div class="bar"><i id="bar"></i></div></div>
     <div class="msg" id="msg"></div>
   </section>
