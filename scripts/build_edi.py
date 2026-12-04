@@ -1708,12 +1708,20 @@ def parse_enter_layout_j(doc, bl_re, ent_annot):
             ly = next((y for y, x, t in items if x < 80 and re.match(rf'^{label}\s*:?$', t, re.I)), None)
             if ly is None:
                 return ''
-            return ' '.join(t for y, x, t in items if abs(y - ly) < 4 and x >= 130 and t != ':')
+            v = ' '.join(t for y, x, t in items if abs(y - ly) < 4 and x >= 130 and t != ':')
+            # ค่าที่พิมพ์สูงกว่าป้าย ~6pt (': *** ลากตู้ ***' เหนือ 'STATUS :' — KMBK หน้า 16) ใส่ไว้หน้าค่าที่อยู่แนวเดียวกัน
+            up = ' '.join(t for y, x, t in items if 4 <= ly - y < 8 and x >= 130 and t.startswith(':')
+                          and not any(abs(y2 - y) < 3 and x2 < 80 for y2, x2, t2 in items))
+            return (up + ' ' + v).strip() if up else v
 
         body = [(y, x, t) for y, x, t in items if hdr_y + 5 < y < w_row[0] - 3]
-        marks = ' '.join(t.strip() for y, x, t in body if x < _LJ_MARKS_MAX)
-        qty_line = next((t.strip() for y, x, t in body if _LJ_MARKS_MAX <= x < _LJ_PKG_MAX), '')
-        desc = ' '.join(t.strip() for y, x, t in body if x >= _LJ_PKG_MAX)
+        # เส้นแบ่งคอลัมน์จากหัวตารางจริง (KMBK 2026-12-04: DESCRIPTION OF GOODS อยู่ x312 ไม่ใช่ x340 → DESC หาย)
+        hx = {t.upper(): x for y, x, t in items if abs(y - hdr_y) < 3}
+        mmax = min(_LJ_MARKS_MAX, hx.get('NO PACKAGES', 1e9) - 5)
+        pmax = min(_LJ_PKG_MAX, hx.get('DESCRIPTION OF GOODS', 1e9) - 5)
+        marks = ' '.join(t.strip() for y, x, t in body if x < mmax)
+        qty_line = next((t.strip() for y, x, t in body if mmax <= x < pmax), '')
+        desc = ' '.join(t.strip() for y, x, t in body if x >= pmax)
         wrow = sorted((x, t) for y, x, t in items if abs(y - w_row[0]) < 4)
         kgs_x = next((x for x, t in wrow if t.strip().upper().startswith('KGS')), 1e9)
         cbm_x = next((x for x, t in wrow if t.strip().upper().startswith('CBM')), 1e9)

@@ -21,6 +21,9 @@ for job in JOBS:
     mans = [p for p in glob.glob(os.path.join(inp, '*')) if os.path.splitext(p)[1].lower() in ('.xls', '.xlsx')] \
         or [p for p in pdfs if 'MANIFEST' in os.path.basename(p).upper()]
     ents = [p for p in pdfs if 'MANIFEST' not in os.path.basename(p).upper()]
+    if not ents or not mans:
+        print(f'ข้าม {job}: input/ ไม่มี ENTER .pdf หรือ MF ({inp})')
+        continue
     one = pymupdf.open()
     for p in ents:
         one.insert_pdf(pymupdf.open(p), annots=True)

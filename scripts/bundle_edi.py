@@ -67,7 +67,9 @@ def page_rot(pg):
 
 def _unrotate(pg, rot, x0, y0, x1, y1):
     """คืน bbox (x0, y0, x1, y1) ในแนวอ่านปกติ"""
-    W, H = pg.rect.width, pg.rect.height
+    # พิกัดข้อความเป็นของหน้า "ก่อนหมุน" — หน้าที่ตั้ง /Rotate 90 ไว้ด้วย pg.rect กลับด้านกว้าง/สูง จึงใช้ cropbox
+    # (ORIENT STAR AMENDMENT: Rotate 90 + เนื้อหาวาดตะแคง → x ติดลบ อ่านคอลัมน์ไม่ได้ — KMBK 2026-12-04 หน้า 15)
+    W, H = pg.cropbox.width, pg.cropbox.height
     if rot == (0, -1):      # ข้อความวิ่งจากล่างขึ้นบน → หมุนตามเข็ม 90°
         return H - y1, x0, H - y0, x1
     if rot == (0, 1):       # ข้อความวิ่งจากบนลงล่าง → หมุนทวนเข็ม 90°
@@ -96,6 +98,9 @@ def page_lines(pg):
             t = re.sub(r"\bSHIPPER\s*I\s*S\s+LOAD\b", "SHIPPER'S LOAD", t)
             if t:
                 x0, y0, x1, _ = _unrotate(pg, rot, *l['bbox'])
+                # ข้อความเดียวกันวาดซ้ำตำแหน่งเดิม (ตัวหนาแบบพิมพ์ทับ — FUKUYAMA KMBK หน้า 47) → เก็บครั้งเดียว
+                if any(o['t'] == t and abs(o['x'] - x0) < 1 and abs(o['y'] - y0) < 1 for o in out[-40:]):
+                    continue
                 out.append({'x': x0, 'y': y0, 'x1': x1, 't': t})
     # KUS 2026-11-30 (WIDE LOGISTICS): ลูกค้าวางภาพ (สกรีนช็อต B/L) ทับตาราง — ข้อความใต้ภาพเป็นของเก่าที่มองไม่เห็น
     # → ตัดบรรทัดที่อยู่ใต้ภาพที่วาด "หลัง" ข้อความ แล้วใช้ OCR ของภาพแทน (แถวนั้นเป็นสีส้ม ตรวจด้วยตา)
@@ -907,6 +912,11 @@ def parse_table_page(lines, annots, page):
             col['GW'] = l['x']
         elif u.startswith('HB/L'):
             col['HBL'] = l['x']
+        elif re.match(r'B\s*/\s*L\s+NO', u):
+            # คอลัมน์ B/L อยู่ขวาของ CONSIGNEE (ORIENT STAR: CONSIGNEE | B/L NO. | MARK & NUMBERS … — KMBK หน้า 15)
+            col['BL'] = l['x']
+    if 'BL' in col and not ('CONS' in col and col['CONS'] < col['BL']):
+        col.pop('BL')                   # B/L ซ้ายสุด = คอลัมน์ตั้งต้นเดิม
     bounds = sorted((x - 45, k) for k, x in col.items())
 
     def col_of(x):
@@ -949,7 +959,8 @@ def parse_table_page(lines, annots, page):
                 st.append(_status_value(rl, l))
                 continue
             # SHIP MASTER พิมพ์คำสั่งไว้ท้ายช่อง DESCRIPTION: '***ลากตู้***' / '1X20'DC' / 'CY/CY'
-            if c in ('DESC', 'QTY') and (is_status_line(l['t']) or re.fullmatch(r"\d+\s*X\s*\d{2}'?\s*[A-Z]{0,4}|(?:CY|CFS)\s*/\s*(?:CY|CFS)",
+            # คำสั่งภาษาไทยล้วน ('ลากตู้' ใต้ช่อง MARK — ORIENT STAR KMBK หน้า 15) อยู่คอลัมน์ไหนก็เป็น STATUS
+            if (c in ('DESC', 'QTY') or re.fullmatch(r'[฀-๿\s*"]+', l['t'].strip())) and (is_status_line(l['t']) or re.fullmatch(r"\d+\s*X\s*\d{2}'?\s*[A-Z]{0,4}|(?:CY|CFS)\s*/\s*(?:CY|CFS)",
                                                                        l['t'].strip(), re.I)):
                 if is_status_line(l['t']) or '/' in l['t']:
                     st.append(clean_status([l['t'].strip('* ')]))
@@ -1051,6 +1062,13 @@ FORM_PROFILES = [
     # ── SAWASDEE BALTIC 2619S (SWBT, 2026-12-02, BKK) ──
     # Maxtop 'AMENDMENT OF MANIFEST': ตาราง MARKS / NO OF P’ KGS. / DESCRIPTION OF GOODS ; ใต้ตาราง 'CONSIGNEE NAME:' /
     # 'STATUS :' + 'CY/CY' (คนละบรรทัด) / 'CONTANIER NO.:' / 'GW : … KGS' / 'CBM : … CBM'
+    # FUKUYAMA GRAND LOGISTICS ใบแนบ (Page 2/2): ตาราง MARKS / NO.OF PACKAGES / DESCRIPTION OF GOODS / GROSS WEIGHT /
+    # MEASUERMENT (สะกดผิดในฟอร์ม) ; ใต้ตาราง 'CNEE : …' 'DO NO. : <B/L>' ; FreeText 'CTN. NO. : …' 'STATUS : …' — KMBK หน้า 47
+    {'name': 'FUKUYAMA', 'sig': r'FUKUYAMA\s+GRAND\s+LOGISTICS',
+     'hdr': {'MARKS': 'MARKS', 'NO.OF PACKAGES': 'PKG', 'DESCRIPTION OF GOODS': 'DESC', 'GROSS WEIGHT': 'GW',
+             'MEASUERMENT': 'MEAS'},
+     'rx': {'CONS': r'^CNEE\s*:\s*(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$', 'CONT': r'^CTN\.?\s*NO\.?\s*:\s*(.+)$'},
+     'stop': r'^(CNEE\b|DO\s+NO|CTN\.?\s*NO|STATUS\b|WE\s+HEREBY)'},
     {'name': 'MAXTOP', 'sig': r'Maxtop\s+Logistics',
      'hdr': {'MARKS': 'MARKS', 'NO OF P’ KGS.': 'PKG', 'DESCRIPTION OF GOODS': 'DESC'},
      'rx': {'CONS': r'^CONSIGNEE\s*NAME\s*:\s*(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$',
@@ -1730,6 +1748,9 @@ def apply_profile(rec, lines, annots):
                 rec['status_raw'] = clean_status(st)
     rec['combined_text'] = False
     rec['profile'] = pf['name']
+    # DG ในรายละเอียดที่โปรไฟล์อ่านได้ ('(HZ-UN NO. 3082 / CLASS 9)' บรรทัดที่ 3 ของ DESC — MAXTOP KMBK หน้า 34)
+    if not rec.get('dg'):
+        rec['dg'] = be.find_dg(' '.join(x for x in (rec.get('marks'), rec.get('desc')) if x))
     return rec
 
 
@@ -2342,8 +2363,25 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
     info['ocr'] = []
     if ocr_todo and man_bls:
         OCR = {}
+        OL = {}
+        # ใบแนบหลาย B/L ต่อหน้าที่เป็นภาพสแกน (Quality / Globelink) — อ่านก่อน เพื่อให้ใบปะหน้าที่เป็นสแกนผูกกับ B/L เหล่านี้ได้
+        for p in list(ocr_todo):
+            ol = OL[p] = ocr_page(doc[p - 1])
+            pool = {b: (man_bls[b] if isinstance(man_bls, dict) else {}) for b in man_bls}
+            mr = _ocr_multi_layoutb(ol, pool) or _ocr_multi_globelink(ol, pool)
+            mr = {b: r for b, r in mr.items() if b not in ENT}
+            if len(mr) < 1:
+                continue
+            for b, r in mr.items():
+                r['pages'] = [p]
+                r['ocr'] = True
+                r['low_confidence'] = True
+                ENT[b] = finish(r)
+                info['ocr'].append((p, b))
+            ocr_todo.remove(p)
+            scans[:] = [s for s in scans if s['page'] != p]
         for p in ocr_todo:
-            ol = ocr_page(doc[p - 1])
+            ol = OL.get(p) or ocr_page(doc[p - 1])
             pool = {b: (man_bls[b] if isinstance(man_bls, dict) else {}) for b in man_bls}
             bl = _ocr_bl(ol, pool)                     # เทียบกับ MF ทุก B/L แล้วค่อยดูว่ามี ENTER จากข้อความแล้วหรือยัง
             done = bl if bl in ENT else None
@@ -2398,6 +2436,17 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                     r['rider_desc'] = rdesc
                 if rmk:
                     r['rider_marks'] = rmk
+            if bl and not any("SHIPPER'S LOAD" in l['t'].upper() for l in ol)                     and not any(re.search(r'ATTACHED\s*RIDER', l['t'], re.I) for l in ol):
+                # จดหมายแก้ MANIFEST ที่เป็นภาพสแกน (NEXUS: CNEE : / MARKS&NO. / DESCRIPTION OF GOODS — KMBK หน้า 39)
+                # → ตัวอ่านจดหมายตัวเดียวกับหน้าที่มีข้อความ ใช้เมื่ออ่านได้ทั้งผู้รับและน้ำหนัก/จำนวน
+                _lt = [dict(l, t=_ocr_num(l['t'])) for l in ol]
+                _lr = parse_letter(_lt, A[p - 1], p).get(bl) or next(iter(parse_letter(_lt, A[p - 1], p).values()), None)
+                # ตารางแนวนอน (PHOENIX job-06 หน้า 59) ตัวอ่านจดหมายได้หัวคอลัมน์เป็นชื่อผู้รับ / B/L ปนใน MARKS → ไม่ใช้
+                _bad = re.search(r'GROSS|WEIGHT|DESCRIPTION|MARKS|QUANTITY', _lr.get('cons') or '', re.I) if _lr else True
+                if _lr and _lr.get('cons') and not _bad and 'HASL' not in (_lr.get('marks') or '').upper()                         and (_lr.get('gw') or _lr.get('pkgs')) and not r.get('cons'):
+                    for k in ('cons', 'cont', 'pkgs', 'pkgtype', 'gw', 'meas', 'marks', 'desc', 'status_raw'):
+                        if _lr.get(k) not in (None, ''):
+                            r[k] = _lr[k]
             if any("SHIPPER'S LOAD" in l['t'].upper() for l in ol):
                 # ARRIVAL NOTICE สแกน: ใช้ตัวอ่าน BLFORM ตัวเดียวกับหน้าที่มีข้อความ (OCR มีพิกัดครบ)
                 # — ใช้เมื่ออ่านจำนวนหีบห่อและน้ำหนักได้ (ภาพเอียงจะอ่านคอลัมน์ไม่ได้ → ใช้ตัวอ่าน OCR เดิม)
@@ -2574,13 +2623,20 @@ def _lev(a, b):
     return prev[-1]
 
 
+def _ocr_plain(t):
+    """ตัดเครื่องหมายเหนือ/ใต้ตัวอักษรละติน ('HÄSL' → 'HASL') แต่คง Ø/ø ไว้ (เลข 0 มีขีด)"""
+    import unicodedata
+    return ''.join(c if c in 'Øø' else unicodedata.normalize('NFKD', c)[0] for c in t)
+
+
 def _ocr_bl(lines, man_bls):
     """เลข B/L จาก OCR ('HASLKØ226egee795') → B/L ใน MANIFEST ที่ใกล้ที่สุด (ต่างไม่เกิน 2 ตัว และไม่กำกวม)"""
     best = []
     for l in lines:
         # ตัวอักษรหลัง HASL อาจหาย ('HASL1022611øe793' = HASLK00000000000) หรือเลขถูกอ่านเป็น O/L ('HASLKO000LOO00L0')
         # ตัวพิมพ์เล็กก็ได้ ('HASLce1261e17675', 'HAsL01261ee4eee' — SAWASDEE MIMOSA 2611S)
-        for m in re.finditer(r'HAS[Ll]([A-Za-z0-9])([0-9A-Za-zØø]{8,14})', l['t'].replace(' ', ''), re.I):
+        # 'HÄSLK01260000000' (OCR ใส่จุดบนตัว A — KMBK หน้า 4) → ตัดเครื่องหมายเหนือตัวอักษรก่อน
+        for m in re.finditer(r'HAS[Ll]([A-Za-z0-9])([0-9A-Za-zØø]{8,14})', _ocr_plain(l['t']).replace(' ', ''), re.I):
             g1 = m.group(1).upper() if m.group(1).isalpha() else m.group(1).translate(_OCR_DIGIT)
             cand = 'HASL' + g1 + m.group(2).translate(_OCR_DIGIT).upper().replace('L', '1')
             for b in man_bls:
@@ -2609,6 +2665,179 @@ def _ocr_bl(lines, man_bls):
         key = lambda b: re.sub(r'[^A-Z0-9]', '', str(man_bls[b].get('cons') or '').upper())[:8]
         top = {b for b in top if len(key(b)) >= 4 and key(b) in page}
     return top.pop() if len(top) == 1 else None
+
+
+def _ocr_rows(ls, tol=5):
+    """บรรทัด OCR ที่อยู่แนวเดียวกัน (y ต่างไม่เกิน tol) รวมเป็นแถว เรียงซ้าย→ขวา"""
+    rows = []
+    for l in sorted(ls, key=lambda l: l['y']):
+        if rows and abs(l['y'] - rows[-1][0]['y']) <= tol:
+            rows[-1].append(l)
+        else:
+            rows.append([l])
+    return [' '.join(x['t'].strip() for x in sorted(r, key=lambda x: x['x'])) for r in rows]
+
+
+def _ocr_kgs(t):
+    """'457 200 KGS' (OCR ทำจุดหาย) → 457.200 ; '1, 006 .400 KGS' → 1006.400"""
+    t = re.sub(r'(\d)\s*([,.])\s*(\d)', r'\1\2\3', _ocr_num(t))
+    t = re.sub(r'\b(\d[\d,]*)\s+(\d{3})(?=\s*(?:KGS?|RGS|CBM)\b)', r'\1.\2', t)
+    return t
+
+
+def _ocr_bl_pick(val, blk_txt, pool, taken=()):
+    """เลข B/L ในใบแนบหลาย B/L (OCR อาจทำตัวท้ายหาย/อ่าน I เป็น 1, O เป็น 0: '…0000' '…00001' '…00000')
+       → B/L ใน MF ที่ใกล้ที่สุด ถ้าใกล้พอ ๆ กันหลายตัว เลือกตัวที่ชื่อผู้รับใน MF อยู่ในชุดนั้น"""
+    cands = {}
+    for l in val:
+        for m in re.finditer(r'HAS[Ll]([A-Za-z0-9])([0-9A-Za-zØø]{8,14})', _ocr_plain(l['t']).replace(' ', ''), re.I):
+            g1 = m.group(1).upper() if m.group(1).isalpha() else m.group(1).translate(_OCR_DIGIT)
+            raw = m.group(2).upper()
+            for cand in {'HASL' + g1 + raw.translate(_OCR_DIGIT).replace('L', '1'),
+                         'HASL' + g1 + raw[:-1].translate(_OCR_DIGIT).replace('L', '1') + raw[-1]}:
+                for b in pool:
+                    d = _lev(cand, b)
+                    if d <= 2 and b not in taken:
+                        cands[b] = min(d, cands.get(b, 9))
+    if not cands:
+        return None
+    dmin = min(cands.values())
+    near = [b for b, d in cands.items() if d <= dmin + 1]
+    if len(near) > 1 and isinstance(pool, dict):
+        page = re.sub(r'[^A-Z0-9]', '', blk_txt.upper())
+        def ov(b):
+            ws = [w for w in re.findall(r'[A-Z0-9]{3,}', str((pool.get(b) or {}).get('cons') or '').upper())
+                  if w not in ('LTD', 'THE', 'COMPANY', 'LIMITED', 'THAILAND', 'INTERNATIONAL', 'CORPORATION')]
+            return sum(w in page for w in ws) / max(len(ws), 1)
+        sc = {b: ov(b) for b in near}
+        best = max(sc.values())
+        top = [b for b in near if sc[b] == best]
+        if best > 0 and len(top) == 1:
+            return top[0]
+    top = [b for b, d in cands.items() if d == dmin]
+    return top[0] if len(top) == 1 else None
+
+
+def _ocr_cont_mf(conts, m):
+    """เลขตู้ OCR ที่ check digit ผิด ('ALHU0000000' — H อ่านเป็น A) ต่างจากตู้ของ B/L นี้ใน MF 1 ตัว → ใช้เลขตู้ใน MF"""
+    mf = re.findall(r'[A-Z]{3}[UJZ]\d{7}', str((m or {}).get('cont') or ''))
+    if isinstance(conts, str):
+        # อ่านเป็นเลขตู้ไม่ได้เลย ('HLHU12345i7/4ö' 'HLHU123ii67') → เทียบกับตู้ของ B/L นี้ใน MF ต่างไม่เกิน 2 ตัว และไม่กำกวม
+        tk = re.search(r'([A-Z]{4})([0-9A-Za-zÖöØø]{7})', conts)
+        near = [x for x in mf if tk and sum(a != b for a, b in zip(x, tk.group(1) + tk.group(2))) <= 2]
+        return near[0] if len(near) == 1 else ''
+    out = []
+    for c in conts:
+        if not _iso6346_ok(c):
+            near = [x for x in mf if len(x) == len(c) and sum(a != b for a, b in zip(x, c)) == 1]
+            c = near[0] if len(near) == 1 else c
+        out.append(c)
+    return ';'.join(dict.fromkeys(out))
+
+
+def _ocr_multi_layoutb(ol, pool):
+    """ใบแนบหลาย B/L แบบ Quality/Able ที่เป็นภาพสแกน: แต่ละชุด = จำนวน/น้ำหนัก/CBM บนสุด → MARKS (ซ้าย) + DESC (กลาง)
+       → CONSIGNEE : / CONT.NO. : / B/L NO. : (ล่างสุด, ค่าอยู่คอลัมน์กลาง) — KMBK 2026-12-04 หน้า 5-9
+       ยึดบรรทัดเลข B/L ในคอลัมน์ค่า (ป้าย 'B/L NO.' อาจหายจาก OCR)"""
+    if not any(re.match(r'CONSIGNEE', l['t'].strip(), re.I) and l['x'] < 150 for l in ol) or \
+            not any(re.match(r'CONT\s*\.?\s*N[O0]', l['t'].strip(), re.I) and l['x'] < 150 for l in ol):
+        return {}
+    anchors = sorted([l for l in ol if 150 < l['x'] < 400 and re.match(r'\s*HAS[Ll]\w{9,}', l['t'].replace(' ', ''))],
+                     key=lambda l: l['y'])
+    if not anchors:
+        return {}
+    vx = sorted(a['x'] for a in anchors)[len(anchors) // 2]
+    out, taken = {}, set()
+    top = min((l['y'] + 8 for l in ol if re.search(r'GROSS\s*WT|DESCRIPTIONS?\s+OF\s+GOODS|MARKS\s*&', l['t'], re.I)),
+              default=0)
+    for an in anchors:
+        valcol = [l for l in ol if abs(l['x'] - vx) < 25 and l is not an]
+        ctv = next((l for l in sorted(valcol, key=lambda l: -l['y']) if 4 < an['y'] - l['y'] < 22), None)
+        con = next((l for l in ol if re.match(r'CONSIGNEE', l['t'].strip(), re.I) and l['x'] < 150
+                    and 0 < an['y'] - l['y'] < 50), None)
+        ybase = ctv['y'] if ctv else an['y'] - 12
+        cy0 = (con['y'] - 9) if con else ybase - 22
+        consl = [l for l in ol if l['x'] >= vx - 25 and cy0 <= l['y'] < ybase - 3 and l['y'] > top]
+        cons = ' '.join(_ocr_rows(consl))
+        body = [l for l in ol if top < l['y'] < min([cy0] + [l2['y'] for l2 in consl]) - 1
+                and not re.match(r'TOTAL\b', l['t'].strip(), re.I)]
+        bl = _ocr_bl_pick([an], cons + ' ' + ' '.join(l['t'] for l in body), pool, taken)
+        top = an['y'] + 6
+        if not bl:
+            continue
+        taken.add(bl)
+        rec = blank(bl, 0)
+        rec['cons'] = cons
+        if ctv:
+            _cs = conts_in(_ocr_cont_fix(_ocr_num(ctv['t'])))
+            _m = pool.get(bl) if isinstance(pool, dict) else None
+            rec['cont'] = _ocr_cont_mf(_cs, _m) if _cs else _ocr_cont_mf(ctv['t'], _m)
+        # คอลัมน์ GROSS WT.& MEAS อยู่ขวา (x>380) — 'XM3108ZM 100.000 KG' ในรายละเอียดสินค้าไม่ใช่น้ำหนัก
+        right = [l for l in body if l['x'] > 380 and (re.search(r'KGS?|RGS|CBM', l['t'], re.I) or
+                                                      re.fullmatch(r'[\d,.\s]+', l['t'].strip()))]
+        rt = _ocr_kgs(' '.join(_ocr_rows(right)))
+        mg = re.search(r'([\d,]+\.\d+)\s*(?:KGS?|RGS)\b', rt, re.I)
+        mm = re.search(r'([\d,]+\.\d+)\s*CBM\b', rt, re.I)
+        rec['gw'] = be.num(mg.group(1)) if mg else None
+        rec['meas'] = be.num(mm.group(1)) if mm else None
+        rest = [l for l in body if l not in right]
+        mid = [l for l in rest if l['x'] >= vx - 25]
+        pk = next((l for l in sorted(mid, key=lambda l: l['y']) if _OCR_PKG_RE.search(_ocr_num(l['t']).replace('(S)', 'S'))), None)
+        if pk:
+            m = _OCR_PKG_RE.search(_ocr_num(pk['t']).replace('(S)', 'S'))
+            rec['pkgs'], rec['pkgtype'] = int(m.group(1).replace(',', '')), m.group(2)
+        rec['marks'] = ' '.join(_ocr_rows([l for l in rest if l['x'] < vx - 25]))
+        rec['desc'] = ' '.join(_ocr_rows([l for l in mid if l is not pk]))
+        out[bl] = rec
+    return out
+
+
+def _ocr_multi_globelink(ol, pool):
+    """IMPORT MANIFEST แบบตาราง 'Import N | Markings | Packages | Description | WT/M3' หลาย B/L ต่อหน้า
+       แต่ละชุดเริ่มที่ 'DO No.: <B/L>' ชื่อผู้รับตัวใหญ่อยู่ล่างซ้ายของชุด — ภาพสแกน (KMBK 2026-12-04 หน้า 37-38)"""
+    hd = {k: next((l for l in ol if re.fullmatch(rx, l['t'].strip(), re.I)), None)
+          for k, rx in (('mk', r'Markings?'), ('pk', r'Packages'), ('ds', r'Description'), ('wt', r'WT\s*/\s*M3'))}
+    dos = [l for l in ol if re.match(r'DO\s*No\.?\s*:?', l['t'].strip(), re.I) and l['x'] < 60]
+    if not all(hd.values()) or not dos:
+        return {}
+    hy = hd['mk']['y']
+    head = ' '.join(l['t'] for l in ol if l['y'] < hy - 5)
+    head = re.sub(r'\b([A-Z]{4})\s+(\d{7})\b', r'\1\2', _ocr_cont_fix(head))
+    conts = ';'.join(conts_in(head))
+    end = min((l['y'] for l in ol if l['y'] > hy and re.match(r'(Total\s+(Packages|Weight)|Page\s+\d)', l['t'].strip(), re.I)),
+              default=1e9)
+    dos.sort(key=lambda l: l['y'])
+    out = {}
+    for i, d in enumerate(dos):
+        y0, y1 = d['y'] - 4, (dos[i + 1]['y'] - 4 if i + 1 < len(dos) else end - 4)
+        val = [l for l in ol if abs(l['y'] - d['y']) < 6 and l['x'] < hd['mk']['x'] - 30
+               and re.search(r'HAS|DO\s*No', l['t'], re.I)]
+        blk = [l for l in ol if y0 <= l['y'] < y1 and l not in val and not re.fullmatch(r'C?gnee\s*:?', l['t'].strip(), re.I)]
+        bl = _ocr_bl_pick(val, ' '.join(l['t'] for l in blk), pool, set(out))
+        if not bl:
+            continue
+        xm, xp = hd['mk']['x'] - 45, hd['pk']['x'] - 20
+        xd = hd['ds']['x'] - 60
+        rec = blank(bl, 0)
+        rec['cont'] = conts
+        # ชื่อผู้รับ = แถวล่างสุดของชุดที่ชิดซ้าย (ตัวใหญ่) ; เครื่องหมายอาจเริ่มซ้ายกว่าหัว Markings (หน้า 38)
+        lefts = [l for l in blk if l['x'] < 90]
+        cy = max((l['y'] for l in lefts), default=None)
+        crow = [l for l in lefts if cy is not None and abs(l['y'] - cy) < 6]
+        rec['cons'] = ' '.join(_ocr_rows(crow))
+        rec['marks'] = ' '.join(_ocr_rows([l for l in blk if 90 <= l['x'] < xp and l not in crow]))
+        pk = ' '.join(_ocr_rows([l for l in blk if xp <= l['x'] < xd and l['x1'] < hd['ds']['x'] + 10]))
+        m = _OCR_PKG_RE.search(_ocr_num(pk).replace('(S)', 'S'))
+        if m:
+            rec['pkgs'], rec['pkgtype'] = int(m.group(1).replace(',', '')), m.group(2)
+        nums = [re.sub(r'\s', '', _ocr_num(l['t'])) for l in sorted(blk, key=lambda l: l['y']) if l['x'] > hd['wt']['x'] - 40]
+        nums = [n for n in nums if re.fullmatch(r'[\d,]+\.\d+', n)]
+        rec['gw'] = be.num(nums[0]) if nums else None
+        rec['meas'] = be.num(nums[1]) if len(nums) > 1 else None
+        rec['desc'] = ' '.join(_ocr_rows([l for l in blk if l['x'] >= xd and l['x'] < hd['wt']['x'] - 40
+                                          or (l['x'] >= xd and l['x1'] < hd['wt']['x'] - 5)]))
+        out[bl] = rec
+    return out
 
 
 def _iso6346_ok(c):
@@ -2853,11 +3082,22 @@ _TEMP_TOK = (r"(?:(?:CONTAINER\s+)?TO\s+BE\s+SET\s+AT|TEMP(?:ERATURE)?\.?\s*(?:[
              r"\s*(?:DEG(?:REES?)?\.?|°|')?\s*(?:(?:OF\s+)?C(?:ELSIUS)?\.?)?(?![A-Z])")
 
 
+# ค่าอุณหภูมิจริง ('-18°C' '+5 C' 'MINUS 18 DEG C') — ไม่ใช่ 'HIGH TEMP. TYPE)(W85)' ในชื่อสินค้า
+_TEMP_VAL = r"[-+]?\s*\d+(?:\.\d+)?\s*(?:°|º|DEG\w*\.?|'|’)?\s*C\b|°C"
+
+
 def apply_bundle_rules(MAN, ENT):
     for bl, m in MAN.items():
         # MANIFEST 'TEMP : - 18'C' (มีช่องว่างหลังเครื่องหมายลบ) — find_temp ของ skill อ่านไม่ออก
         if m.get('reefer') and '°C' not in m['reefer'] or (not m.get('reefer') and REEFER_RE.search(m.get('desc') or '')):
             m['reefer'] = find_reefer(m.get('reefer') or '', m.get('desc') or '') or m.get('reefer') or ''
+    for e in ENT.values():
+        if e.get('reefer') and not re.search(_TEMP_VAL, str(e['reefer']), re.I):
+            e['reefer'] = ''            # 'HIGH TEMP. TYPE' ในชื่อสินค้าฝั่ง ENTER (KMBK p.16)
+    for bl, m in MAN.items():
+        # 'SYC HIGH TEMP. TYPE' ในชื่อสินค้า ไม่ใช่อุณหภูมิตู้เย็น (ไม่มีตัวเลของศา — KMBK p.16)
+        if m.get('reefer') and not re.search(_TEMP_VAL, m['reefer'], re.I):
+            m['reefer'] = ''
         # กฎผู้ใช้ (2026-11-25): MF พิมพ์ STATUS ไว้หน้ารายละเอียด 'LCL AGENT'S LABOUR …' = STATUS LCL
         # (ช่อง STATUS ของ MF ว่าง) — ย้ายเป็น STATUS แล้วตัดออกจาก DESC
         ml = re.match(r"^\s*(LCL|CFS|CY)\s+AGENT['’]?S\s+LABOU?R\s*", m.get('desc') or '', re.I)
@@ -2883,7 +3123,7 @@ def apply_bundle_rules(MAN, ENT):
         for k in ('marks', 'desc'):
             et = re.sub(r'[\s*=\-–.]+', ' ', str(e.get(k) or '')).strip()
             if re.fullmatch(r'AS\s*(?:PER\s*)?ATT(?:N|ACHED)?(?:\s*SHEETS?)?', et, re.I) \
-                    and re.search(r'AS\s*PER\s*ATTA\s*CHED', str(_mf.get(k) or ''), re.I):
+                    and re.search(r'AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D', str(_mf.get(k) or ''), re.I):
                 e.setdefault('attached_review', {})[k] = e[k]
                 e[k] = _mf[k]
         # ลูกค้าพิมพ์ 'Enter BL cargo movement 7 /cy' บนหน้า B/L (ไปลาว) → CARGO MOVEMENT ของ ENTER (KUS 2026-11-30)
@@ -2935,7 +3175,7 @@ def apply_bundle_rules(MAN, ENT):
         # กฎผู้ใช้ (2026-11-03): MANIFEST '<ข้อความ> *AS PER ATTACHED SHEET*' — ถ้าทุกตัวอักษรก่อนคำนั้นตรงกับ
         # ต้นข้อความ ENTER (ไม่นับช่องว่าง/เครื่องหมาย) ถือว่าตรง ส่วนที่เหลือของ ENTER อยู่ใน ATTACHED SHEET
         for k in ('marks', 'desc') if m else ():
-            ma = re.search(r'\*?\s*AS\s*PER\s*ATTA\s*CHED\s*SHEETS?\s*\*?', m.get(k) or '', re.I)
+            ma = re.search(r'\*?\s*AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D\s*SHEETS?\s*\*?', m.get(k) or '', re.I)
             if not ma or e.get(k + '_full'):
                 continue
             # กฎผู้ใช้ (2026-11-25): ตรวจแค่ 30 ตัวอักษรแรกก่อน AS PER ATTACHED SHEET — ตรงกันถือว่าถูก ไม่ต้องเตือน
@@ -2965,7 +3205,7 @@ def apply_bundle_rules(MAN, ENT):
                 _mk = re.sub(_rx, ' ', _mk, flags=re.I)
             _bk = re.sub(_TR_TOK, ' ', re.sub(_DG_TOK, ' ', bx, flags=re.I), flags=re.I)
             # MF '… *AS PER ATTACHED SHEET*' → กฎ 30 ตัวอักษรแรก (2026-11-25) ใช้กับข้อความในกรอบด้วย
-            _ap = re.search(r'\*?\s*AS\s*PER\s*ATTA\s*CHED\s*SHEETS?\s*\*?', str(m.get(k) or ''), re.I)
+            _ap = re.search(r'\*?\s*AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D\s*SHEETS?\s*\*?', str(m.get(k) or ''), re.I)
             _pre = _an(str(m.get(k) or '')[:_ap.start()])[:30] if _ap else ''
             e[k] = m[k] if _an(_bk) and (_an(_bk) == _an(_mk) or (_pre and _an(_bk).startswith(_pre))) else bx
         # MARKS ไม่ได้ทำเครื่องหมาย (ลูกค้าทำที่ช่องอื่นแล้ว) = ไม่ได้แจ้ง → MF ต้องไม่มี MARKS (ว่าง / N/M) ; มี = เตือน
