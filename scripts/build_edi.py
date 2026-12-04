@@ -70,7 +70,8 @@ def find_dg(*txts):
         if t and DG_RE.search(t):
             cl = re.search(r'CLASS\s*:?\s*([0-9](?:\.[0-9])?)', t, re.I) \
                 or re.search(r'\bCL\.?\s?([0-9](?:\.[0-9])?)\b', t, re.I)   # [bundle-enter-check] CL9 = CLASS 9 (2026-11-27)
-            un = re.search(r'UN\s*[-: ]?\s*(\d{4})(?!\d)', t, re.I) or re.search(r'UN\s*[- ]?\s*(\d{3,4})', t, re.I)
+            # [bundle-enter-check] 'UN NO. 3082' / 'UN NO.: 2922' = เลข UN (ผู้ใช้ยืนยัน 2026-12-04 KMBK หน้า 34)
+            un = re.search(r'UN\s*(?:NO\.?\s*)?[-: ]?\s*(\d{4})(?!\d)', t, re.I) or re.search(r'UN\s*[- ]?\s*(\d{3,4})', t, re.I)
             return ' '.join(x for x in ((f'CLASS {cl.group(1)}' if cl else ''),
                                         (f'UN {un.group(1)}' if un else '')) if x) or t.strip()
     return ''
