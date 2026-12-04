@@ -595,6 +595,10 @@ def _xls_rows(path):
                     continue
                 if '%' in fmt:
                     vals[c] = f'{v * 100:g}%'
+                elif re.fullmatch(r'0{2,}', fmt.strip()) and v == int(v) and v >= 0:
+                    # [bundle-enter-check] เลขที่ Excel แสดงเติม 0 ข้างหน้า (รูปแบบ '0000000'):
+                    # เซลล์เก็บ 123456 แต่ MF แสดง '0123456' (เลข PO ต่อบรรทัด, KMBK 2026-12-04)
+                    vals[c] = str(int(v)).zfill(len(fmt.strip()))
         rows.append(vals)
     return rows
 
