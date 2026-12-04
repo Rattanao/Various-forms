@@ -3120,6 +3120,11 @@ def apply_bundle_rules(MAN, ENT):
         # ENTER เขียนแค่ '-AS PER ATTACHED SHEET-' / '********* AS ATTN' และ MF ก็ '… *AS PER ATTACHED SHEET*' — ทั้ง 2 ฝั่ง
         # อ้างใบแนบที่ไม่อยู่ในชุด ENTER → เทียบไม่ได้ ไม่ใช่ "ไม่ตรง" : ส้ม ตรวจใบแนบด้วยตา (SWIC 2026-11-30)
         _mf = MAN.get(bl) or {}
+        # กฎผู้ใช้ (2026-12-04, KMBK 0493): MF มี '?' (ตัวอักษรเสีย เช่น 'ABC?XYZ') แต่ ENTER ไม่มี ('ABC-XYZ')
+        # = ไม่ตรง — การเทียบปกติตัดเครื่องหมายทิ้งจึงผ่าน ; เก็บค่า ENTER เดิมไว้ก่อนถูกแทนด้วยค่า MF ด้านล่าง
+        for k in ('cons', 'marks', 'desc'):
+            if str(_mf.get(k) or '').count('?') > str(e.get(k + '_full') or e.get(k) or '').count('?'):
+                e.setdefault('qmark', {})[k] = e.get(k + '_full') or e.get(k) or ''
         for k in ('marks', 'desc'):
             et = re.sub(r'[\s*=\-–.]+', ' ', str(e.get(k) or '')).strip()
             if re.fullmatch(r'AS\s*(?:PER\s*)?ATT(?:N|ACHED)?(?:\s*SHEETS?)?', et, re.I) \
@@ -3368,6 +3373,34 @@ def annotate_report(outpath, MAN, ENT, info):
                     s.fill = PatternFill('solid', fgColor='FCE4D6')
                 elif 'ใบแนบ' not in str(s.value):
                     s.value = f'{s.value} ; ⚠ {lbl} ตามใบแนบ'
+            for k, orig in (ENT[bl].get('qmark') or {}).items():
+                lbl = {'cons': 'CONSIGNEE', 'marks': 'MARKS', 'desc': 'DESC.'}[k]
+                c0 = head.index('CNEE. (ENTER)') + 1 if k == 'cons' else c_full[k]
+                mv = str((MAN.get(bl) or {}).get(k) or '')
+                ce, cm = ws.cell(r, c0), ws.cell(r, c0 + 1)
+                # ENTER อาจพิมพ์ soft hyphen (\xad) / no-break space — แสดงเป็น '-' / ' ' ; ตัดข้อความจดหมายที่ต่อท้ายชื่อ
+                o = str(orig or '').replace('\xad', '-').replace('\xa0', ' ')
+                am = re.sub(r'[^A-Z0-9]', '', mv.upper())
+                if am and re.sub(r'[^A-Z0-9]', '', o.upper()).startswith(am):
+                    n = 0
+                    for i, ch in enumerate(o):
+                        n += ch.upper().isascii() and ch.upper().isalnum()
+                        if n == len(am):
+                            o = o[:i + 1] + re.match(r'\S*', o[i + 1:]).group(0)   # เก็บ '.' ท้ายชื่อ
+                            break
+                ce.value, cm.value = o or '(ไม่ระบุใน ENTER)', mv
+                for cc in (ce, cm):
+                    cc.fill = PatternFill('solid', fgColor='FDD7D7')
+                words = ', '.join(dict.fromkeys(re.findall(r'\S*\?\S*', mv)))[:80]
+                prefix += f"⚠ {lbl} ไม่ตรง: MF มีเครื่องหมาย ? ({words}) แต่ ENTER ไม่มี — ตัวอักษรใน MF เสีย ; "
+                s = ws.cell(r, c_sum)
+                if not s.value or 'ผ่าน' in str(s.value):
+                    s.value = f'⚠ ไม่ตรง: {lbl}'
+                elif str(s.value).startswith('⚠ ไม่ตรง:') and lbl not in str(s.value):
+                    s.value = re.sub(r'^⚠ ไม่ตรง:', f'⚠ ไม่ตรง: {lbl},', str(s.value))
+                elif lbl not in str(s.value):
+                    s.value = f'{s.value} ; ⚠ ไม่ตรง: {lbl}'
+                s.fill = PatternFill('solid', fgColor='FDD7D7')
             if ENT[bl].get('as_per_bl'):
                 prefix += f"ลูกค้าแจ้ง \"{ENT[bl]['as_per_bl']}\" = ตรวจทุกช่องตามหน้า B/L (ไม่ใช้กฎเครื่องหมาย) ; "
             if ENT[bl].get('marks_nodecl'):
@@ -3548,6 +3581,17 @@ def main(argv=None):
     extra =[b for b in ENT if b not in MAN]
     if extra:
         print(f'⚠️  B/L ที่มีใน ENTER แต่ไม่มีใน MANIFEST ({len(extra)}): {", ".join(extra)}')
+    # CONSIGNEE/MARKS/DESC ที่ MF มี '?' แต่ ENTER ไม่มี (annotate_report) — เพิ่มในรายการสรุปด้วย
+    _ql = {'cons': 'CONSIGNEE', 'marks': 'MARKS', 'desc': 'DESC'}
+    for bl, e in ENT.items():
+        if not e.get('qmark'):
+            continue
+        add = [_ql[k] for k in e['qmark']]
+        i = next((j for j, x in enumerate(stats['crit']) if str(x).startswith(bl + ':')), None)
+        if i is None:
+            stats['crit'].append(f"{bl}: ไม่ตรง {', '.join(add)} (MF มีเครื่องหมาย ?)")
+        else:
+            stats['crit'][i] = re.sub(r': ไม่ตรง ', ': ไม่ตรง ' + ', '.join(add) + ', ', stats['crit'][i], count=1) + ' (MF มีเครื่องหมาย ?)'
     if stats['crit']:
         print('\nจุดที่ต้องตรวจสอบ:')
         for x in stats['crit']:
