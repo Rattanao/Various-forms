@@ -1291,6 +1291,24 @@ FORM_PROFILES = [
      'rx': {'GW': r'GROSS\s*WT\.?\s*=\s*([\d,]+\.?\d*)', 'MEAS': r'CBM\.?\s*=\s*([\d,]+\.?\d*)',
             'CONS': r'^CNEE\s*:\s*(.+)$', 'STATUS': r'\*\*\s*(.+?)\s*\*\*'},
      'stop': r'^(GROSS\s*WT|CBM\.?\s*=|CNEE|WE HEREBY)'},
+    # T.V.L. ฟอร์มที่ 2 'INWARD FOREIGN MANIFEST' (หน้าแนวนอน) — ตาราง NEW HB/L | Shipper / Consignee ('C :' + ชื่อ) |
+    # Packages | Marks and Nos | Description / Remarks | Kg | M3 ; ใต้ตาราง 'STATUS:  ลากตู้' และ 'CONT : ABCU0000000/20'GP'
+    # (KMTC BANGKOK 2614S 2026-12-08 — ผู้ใช้ชี้ชื่อผู้รับ) ; ต้องอยู่ก่อนโปรไฟล์ T.V.L. เดิม (ชื่อบริษัทเดียวกัน)
+    {'name': 'T.V.L. INWARD FOREIGN MANIFEST', 'sig': r'INWARD\s+FOREIGN\s+MANIFEST',
+     'hdr': {'NEW HB/L': 'BL', 'Shipper / Consignee': 'CONS', 'Packages': 'PKG', 'Marks and Nos': 'MARKS',
+             'Description / Remarks': 'DESC', 'Kg': 'GW', 'M3': 'MEAS'},
+     'rx': {'STATUS': r'^STATUS\s*:\s*(.+)$', 'CONT': r'^CONT\s*:\s*(.+)$'},
+     'skip': r'^[CN]\s*:$',
+     'stop': r'^(CONT\s*:|STATUS\b|TOTAL\b)'},
+    # Hellmann Worldwide Logistics (โลโก้เป็นภาพ) — จดหมาย 'PLEASE AMEND CONSIGNEE NAME AND DELIVERY ORDER COVERED' ;
+    # ตาราง MARK (เป็นภาพ → OCR) | NO PACKAGES | DESCRIPTION OF GOODS ; ใต้ตาราง 'G.W: … KGS.  … CBM', 'CONSIGNEE :',
+    # 'CONTAINER NO :', 'STATUS : CY' (KMTC BANGKOK 2614S 2026-12-08 — ผู้ใช้ชี้ '31 PLT(S)')
+    {'name': 'HELLMANN', 'sig': r'AMEND\s+CONSIGNEE\s+NAME\s+AND\s+DELIVERY\s+ORDER[\s\S]*\bNO\s+PACKAGES\b',
+     'hdr': {'MARK': 'MARKS', 'NO PACKAGES': 'PKG', 'DESCRIPTION OF GOODS': 'DESC'},
+     'img_marks': True,
+     'rx': {'GW': r'G\.\s*W\.?\s*:\s*([\d,]+\.?\d*)', 'MEAS': r'([\d,]+\.\d+)\s*CBM', 'CONS': r'^CONSIGNEE\s*:\s*(.+)$',
+            'CONT': r'^CONTAINER\s*NO\.?\s*:\s*(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$'},
+     'stop': r'^(G\.\s*W|[\d,.]+\s*CBM|CONSIGNEE|CONTAINER|STATUS)'},
     # CNEE/STATUS เป็นป้ายบนหัวจดหมาย; G.W./MEAS เป็นแถว 'G.W.: … KGS.  MEAS: … CBMS.' ใต้ตาราง
     {'name': 'T.V.L. GLOBAL LOGISTICS', 'sig': r'T\.V\.L\.\s*GLOBAL\s+LOGISTICS',   # 2026-11-03 DONGJIN 0153S
      'hdr': {'MARKS & NOS': 'MARKS', 'PACKAGES': 'PKG', 'DESCRIPTION': 'DESC'},
@@ -1635,6 +1653,36 @@ def _assign_parts(rec, parts):
 def _profile_for(lines):
     txt = ' '.join(l['t'] for l in lines)
     return next((pf for pf in FORM_PROFILES if re.search(pf['sig'], txt, re.I)), None)
+
+
+def _img_marks_lines(pg, lines, pf):
+    """MARKS ที่ลูกค้าวางเป็นภาพ (Hellmann 2026-12-08): OCR ภาพที่อยู่ในคอลัมน์ MARKS ใต้หัวตาราง เป็นบรรทัด img_ocr
+       — หน้านั้นเข้า IMG_OCR_PAGES (แถวสีส้ม ตรวจด้วยตา)."""
+    _sp = lambda s: re.sub(r'\s+', ' ', s).strip().upper()
+    labels = {_sp(k): v for k, v in pf['hdr'].items()}
+    hdr = {}
+    for l in sorted(lines, key=lambda l: l['y']):
+        k = labels.get(_sp(l['t']))
+        if k and k not in hdr:
+            hdr[k] = l
+    if 'MARKS' not in hdr or len(hdr) < 2:
+        return []
+    hy = hdr['MARKS']['y']
+    cen = {k: (h['x'] + h['x1']) / 2 for k, h in hdr.items()}
+    stop_y = min((l['y'] for l in lines if l['y'] > hy + 3 and re.match(pf['stop'], l['t'].strip(), re.I)), default=1e9)
+    rects = []
+    for im in pg.get_image_info():
+        r = pymupdf.Rect(im['bbox'])
+        cx = (r.x0 + r.x1) / 2
+        if r.y0 > hy and r.y1 < stop_y + 5 and min(cen, key=lambda k: abs(cen[k] - cx)) == 'MARKS':
+            rects.append(r)
+    if not rects:
+        return []
+    ol = [l for l in ocr_page(pg) if any(r.x0 - 2 <= (l['x'] + l['x1']) / 2 <= r.x1 + 2 and r.y0 - 2 <= l['y'] + 4 <= r.y1 + 2
+                                         for r in rects)]
+    if ol:
+        IMG_OCR_PAGES.add(pg.number + 1)
+    return [dict(l, img_ocr=True) for l in ol]
 
 
 def apply_profile(rec, lines, annots):
@@ -2286,6 +2334,9 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                         if cs and not prev.get('cont'):
                             prev['cont'] = ';'.join(cs)
                         continue
+            _pf = _profile_for(ls) if recs else None
+            if _pf and _pf.get('img_marks'):              # MARKS เป็นภาพ → OCR (Hellmann 2026-12-08)
+                ls = ls + _img_marks_lines(doc[p - 1], ls, _pf)
             for bl, rec in recs.items():
                 if rec.get('attached_desc'):
                     # หน้ารายละเอียดแนบของ B/L ที่อ่านไปแล้ว: แทน 'AS PER ATTACHED' — ไม่เขียนทับใบหลักทั้งใบ
