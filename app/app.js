@@ -44,6 +44,31 @@
   // ไม่ตรวจ SHED แล้ว (ผู้ใช้ 2026-11-27) — ไม่มีช่องใส่ SHED
 
   // ---------- ตัวประมวลผล ----------
+  // โหลดโปรแกรมตรวจ (scripts/*.py) ใหม่ทุกครั้งที่กดตรวจ — แท็บที่เปิดค้างไว้ก่อนอัปเดตเว็บจะได้ใช้รุ่นล่าสุด
+  // ไม่ใช่รุ่นเก่าที่ค้างในหน่วยความจำ (ผู้ใช้เห็นผลต่างจากโปรแกรมในเครื่อง 2026-12-08) ; ไฟล์เปลี่ยน → import ใหม่
+  let scriptSig = '';
+  async function loadScripts() {
+    const txt = {};
+    for (const f of ['bundle_edi.py', 'build_edi.py']) {
+      const r = await fetch('scripts/' + f + '?v=' + Date.now(), { cache: 'no-cache' });
+      if (!r.ok) throw new Error('โหลด ' + f + ' ไม่ได้');
+      txt[f] = new Uint8Array(await r.arrayBuffer());
+    }
+    const sig = Object.values(txt).map((b) => b.length + ':' + b.reduce((h, x) => (h * 31 + x) >>> 0, 7)).join('|');
+    if (sig === scriptSig) return;
+    for (const f in txt) py.FS.writeFile('/work/scripts/' + f, txt[f]);
+    if (scriptSig) {
+      py.runPython(`
+import sys, importlib
+importlib.invalidate_caches()
+for _m in ('bundle_edi', 'build_edi'):
+    sys.modules.pop(_m, None)
+import bundle_edi as B
+`);
+    }
+    scriptSig = sig;
+  }
+
   async function boot() {
     if (py) return py;
     setStatus('กำลังโหลดตัวประมวลผล Python (ครั้งแรกใช้เวลาสักครู่)…', 5);
@@ -53,11 +78,7 @@
     await py.runPythonAsync("import micropip\nawait micropip.install(['openpyxl'])");
     setStatus('กำลังโหลดโปรแกรมตรวจ…', 25);
     py.FS.mkdirTree('/work/scripts');
-    for (const f of ['bundle_edi.py', 'build_edi.py']) {
-      const r = await fetch('scripts/' + f + '?v=' + Date.now(), { cache: 'no-cache' });
-      if (!r.ok) throw new Error('โหลด ' + f + ' ไม่ได้');
-      py.FS.writeFile('/work/scripts/' + f, new Uint8Array(await r.arrayBuffer()));
-    }
+    await loadScripts();
     await py.runPythonAsync(`
 import sys, io, os, json
 sys.path.insert(0, '/work/scripts')
@@ -134,6 +155,7 @@ def _table(path):
     const mfs = files.filter((f) => f.kind === 'MANIFEST'), ens = files.filter((f) => f.kind === 'ENTER');
     try {
       await boot();
+      await loadScripts();                     // เว็บอัปเดตระหว่างที่แท็บเปิดอยู่ → ใช้โปรแกรมรุ่นใหม่
       setStatus('กำลังอ่านไฟล์…', 30);
       for (const d of ['/work/input', '/work/output']) py.FS.mkdirTree(d);
       const clearDir = (d) => { for (const f of py.FS.readdir(d)) if (f !== '.' && f !== '..') py.FS.unlink(d + '/' + f); };
