@@ -166,6 +166,50 @@ def page_annots(pg):
     return out
 
 
+def stamp_status(pg):
+    """ตรายาง (Stamp annotation) ที่ Subject เป็น STATUS — ข้อความในตรายางเป็นภาพ: OCR เฉพาะกรอบนั้น (Windows)
+       คืน (STATUS ที่อ่านได้ หรือ '', เจอตรายาง STATUS หรือไม่) — ภาษาไทยในตรายาง OCR ของ Windows อ่านไม่ได้ → ตรวจด้วยตา"""
+    seen, out = False, ''
+    for a in pg.annots() or []:
+        if a.type[1] != 'Stamp':
+            continue
+        info = ' '.join(str(v) for v in (a.info.get('subject', ''), a.info.get('content', '')))
+        try:
+            info += ' ' + (pg.parent.xref_get_key(a.xref, 'ADBE_StampContent')[1] or '')
+        except Exception:
+            pass
+        if not re.search(r'STATUS', info, re.I):
+            continue
+        seen = True
+        txt = ' '.join(l['t'] for l in ocr_clip(pg, a.rect))
+        txt = fix_thai_garble(re.sub(r'^.*?STATUS\s*[:=]?\s*', '', txt, flags=re.I)).strip(' :*')
+        if re.search(r'\b(?:CY|CFS|LCL|FCL)\b|ลากตู้|เปิดตู้|ขนส่ง', txt, re.I):
+            out = clean_status([txt])
+    return out, seen
+
+
+def ocr_clip(pg, rect, dpi=300):
+    """OCR เฉพาะกรอบ (Windows) — หน้าเว็บไม่มี (คืน [])"""
+    if BROWSER_OCR is not None or os.name != 'nt' or not os.path.exists(OCR_PS):
+        return []
+    import json
+    import subprocess
+    fd, png = tempfile.mkstemp(suffix='.png')
+    os.close(fd)
+    try:
+        pg.get_pixmap(dpi=dpi, clip=pymupdf.Rect(rect) & pg.rect, colorspace=pymupdf.csGRAY, annots=True).save(png)
+        r = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', OCR_PS, png],
+                           capture_output=True, timeout=60)
+        return [l for l in json.loads(r.stdout.decode('utf-8-sig') or '[]') if l.get('t')]
+    except Exception:
+        return []
+    finally:
+        try:
+            os.remove(png)
+        except OSError:
+            pass
+
+
 def nospace(s):
     return re.sub(r'\s+', '', s).upper()
 
@@ -664,6 +708,8 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
             desc.append(t)
             if box_d is not None and box_of(l) is box_d:
                 bd.append(t)
+            elif bd and box_of(l) is not None:      # กรอบที่ 2, 3 ในช่องสินค้า (KMGY 2026-12-11 หน้า 12) — นับด้วย
+                bd.append(t)
     rec['marks'] = ' '.join(marks)
     rec['desc'] = ' '.join(desc)
     # SWDN 2026-11-27 หน้า 9: ลูกค้าตีกรอบ "บางส่วนของบรรทัด" (ครึ่งบรรทัด + บรรทัดถัดไป) — บรรทัดแรกไม่อยู่ใน
@@ -764,7 +810,7 @@ def parse_blform(lines, annots, page, gap_cut=False, boxes=None, words=None):
             continue
         # FreeText สั้น ๆ ที่ลงท้ายด้วย CY / LCL / FCL ('CY', 'ตามหน้า BL  CY') = STATUS ที่ลูกค้าแจ้ง (SWDN 2026-11-27)
         typed += [p for p in a['lines'] if is_status_line(p)
-                  or (len(p.strip()) <= 30 and re.search(r'(?:^|\s)(?:CY(?:/CY)?|FCL|LCL)\s*$', p, re.I))]
+                  or (len(p.strip()) <= 30 and re.search(r'(?:^|[\s*])(?:CY(?:/CY)?|FCL|LCL)[\s*]*$', p, re.I))]
         rec['dg'] = rec['dg'] or be.find_dg(a['t'])
         rec['reefer'] = rec['reefer'] or find_reefer(a['t'])
         if be.TRANSIT_RE.search(a['t']):
@@ -1326,6 +1372,20 @@ FORM_PROFILES = [
     # LPK GLOBAL TRADE 'AMENDMENT OF MANIFEST' (HAHM 2026-12-11 หน้า 16) — MARKS / NO.OF P'KGS / DESCRIPTION OF PACKAGES
     # AND GOODS / WEIGHT AND MEAS ('3,036.000 KGS.' + '11.326 CBM'), ใต้ตาราง 'CONSIGNEE :' และ 'CONTAINER NO:'
     # (ฟอร์ม LPK รุ่นเก่า MARKS / NO.OF PACKAGES / GROSS WEIGHT / MEASUERMENT + 'CNEE :' — job-06 หน้า 36 — อ่านด้วยตัวอ่านจดหมายเดิม)
+    # RENOWN TRANSPORT (KMGY 2026-12-11 หน้า 25) — 'O B/L NO.' + ตาราง MARKS & NO. / NO. OF PKGS / DESCRIPTION OF GOODS /
+    # GROSS WEIGHT / CBM ; ใต้ตาราง 'CY-CY ABCU0000000 20'' (STATUS + ตู้) และ 'CONSIGNEE: …'
+    {'name': 'RENOWN TRANSPORT', 'sig': r'RENOWN\s+TRANSPORT',
+     'hdr': {'MARKS & NO.': 'MARKS', 'NO. OF PKGS': 'PKG', 'DESCRIPTION OF GOODS': 'DESC', 'GROSS WEIGHT / CBM': 'GW'},
+     'rx': {'CONS': r'^CONSIGNEE\s*:\s*(.+)$', 'STATUS': r'^((?:CY|CFS)\s*[-/]\s*(?:CY|CFS))\b',
+            'CONT': r'^(?:CY|CFS)\s*[-/]\s*(?:CY|CFS)\s+(.+)$'},
+     'stop': r'^((?:CY|CFS)\s*[-/]\s*(?:CY|CFS)\b|CONSIGNEE|THANKS)'},
+    # All-Ways Logistics 'AMENDMENT OF MANIFEST' (KMGY 2026-12-11 หน้า 26) — ตาราง MARKS AND NOS. / NO OF PACKAGES /
+    # DESCRIPTIONS / CONSIGNEE ; ใต้ตาราง 'TOTAL GROSS WEIGHT 1,234.00 KGS 12.00 CMB' และ 'STATUS: CY-CY' + ตู้ FreeText
+    {'name': 'ALL-WAYS LOGISTICS', 'sig': r'All-?\s*Ways\s+Logistics',
+     'hdr': {'MARKS AND NOS.': 'MARKS', 'NO OF': 'PKG', 'DESCRIPTIONS': 'DESC', 'CONSIGNEE': 'CONS'},
+     'rx': {'GW': r'TOTAL\s+GROSS\s+WEIGHT\s+([\d,]+(?:\.\d+)?)\s*KGS', 'MEAS': r'KGS\s+([\d,]+(?:\.\d+)?)\s*C(?:BM|MB)\b',
+            'STATUS': r'^STATUS\s*:\s*(\S+)'},
+     'stop': r'^(TOTAL\s+GROSS|STATUS|In\s+consideration)'},
     {'name': 'LPK GLOBAL TRADE',
      'sig': r'(?=[\s\S]*AMEND\s+THE\s+FOLLOWING\s+MANIFEST\s+AS\s+PER\s+FOLLOWING\s+MARKS)(?=[\s\S]*WEIGHT\s+AND\s+MEAS)',
      'hdr': {'MARKS': 'MARKS', "NO.OF P'KGS": 'PKG', 'DESCRIPTION OF PACKAGES AND GOODS': 'DESC', 'WEIGHT AND MEAS': 'GW'},
@@ -2327,6 +2387,22 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                 for r in recs.values():
                     r['ocr'] = True               # ค่าจากชั้นข้อความ OCR ของสแกน — ขึ้นสีส้ม ตรวจด้วยตา
                     r['low_confidence'] = True
+            if len(recs) == 1:
+                _r = next(iter(recs.values()))
+                # ตรายาง STATUS ที่ลูกค้าประทับ (Stamp annotation เป็นภาพ 'STATUS : ลากตู้' — KMGY 2026-12-11 หน้า 2)
+                if not _r.get('status_raw'):
+                    _st, _seen = stamp_status(_pg)
+                    if _st:
+                        _r['status_raw'] = _st
+                    elif _seen:
+                        _r['stamp_status'] = p
+                # 'AS PER ATTACHED CONTAINER' แต่ไม่มีใบแนบเลขตู้ (KMGY หน้า 2) — จดจำนวนตู้จาก '20'X10' ไว้เทียบกับ MF
+                _pt = ' '.join(l['t'] for l in ls)
+                if not _r.get('cont') and re.search(r'AS\s+PER\s+ATTACHED\s+(?:CONTAINER|CNTR)', _pt, re.I):
+                    _say = re.search(r'SAY\s*:?.*?\(([^)]*)\)', _pt, re.I)
+                    _n = sum(int(q) for q in re.findall(r"\d{2}\s*'?\s*[A-Z]{0,3}\s*X\s*(\d{1,3})\b",
+                                                         _say.group(1) if _say else '', re.I))
+                    _r['cont_attached'] = _n or None
             put(recs)
         elif kind == 'RIDER':
             # ใบแก้ไขตามโปรไฟล์ที่ DESC = 'AS PER ATTACHED DESCRIPTIONS' → รายละเอียดจริงคือหน้า RIDER ที่ตามมาทันที
@@ -2564,18 +2640,33 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
             if any("SHIPPER'S LOAD" in l['t'].upper() for l in ol):
                 # ARRIVAL NOTICE สแกน: ใช้ตัวอ่าน BLFORM ตัวเดียวกับหน้าที่มีข้อความ (OCR มีพิกัดครบ)
                 # — ใช้เมื่ออ่านจำนวนหีบห่อและน้ำหนักได้ (ภาพเอียงจะอ่านคอลัมน์ไม่ได้ → ใช้ตัวอ่าน OCR เดิม)
-                _bl_l = _ocr_blform_lines(ol, bl)
-                # ลายมือปากกา ไม่ใช่ข้อความพิมพ์ — แต่ตัวพิมพ์สีแดงที่อ่านเป็น STATUS ได้ ('CY/CY' job-07 หน้า 1) เก็บไว้
-                _bl_l = [l for l in _bl_l if not handwritten(doc[p - 1], l) or is_status_line(l['t'])
-                         or re.fullmatch(r'(?:CY|CFS|FCL|LCL)\s*/\s*(?:CY|CFS|FCL|LCL)', l['t'].strip(), re.I)]
-                # VN 2026-11-30: กรอบปากกาในภาพสแกน = เครื่องหมายของลูกค้าแบบเดียวกับกรอบแดงบน PDF ; คำ (สำหรับกรอบที่ครอบ
-                # บางส่วนของบรรทัด) แบ่งจากบรรทัด OCR ตามสัดส่วนตัวอักษร
-                _words = []
-                for _l in _bl_l:
-                    _cw = (_l['x1'] - _l['x']) / max(len(_l['t']), 1)
-                    for _m in re.finditer(r'\S+', _l['t']):
-                        _words.append((_l['x'] + _cw * _m.start(), _l['y'], _l['x'] + _cw * _m.end(), _l['y'] + 8, _m.group(0)))
-                rb = parse_blform(_bl_l, A[p - 1], p, gap_cut=True, boxes=ink_rects(doc[p - 1]), words=_words).get(bl)
+                def _rb_of(_ol):
+                    _bl_l = _ocr_blform_lines(_ol, bl)
+                    # ลายมือปากกา ไม่ใช่ข้อความพิมพ์ — แต่ตัวพิมพ์สีแดงที่อ่านเป็น STATUS ได้ ('CY/CY' job-07 หน้า 1) เก็บไว้
+                    _bl_l = [l for l in _bl_l if not handwritten(doc[p - 1], l) or is_status_line(l['t'])
+                             or re.fullmatch(r'(?:CY|CFS|FCL|LCL)\s*/\s*(?:CY|CFS|FCL|LCL)', l['t'].strip(), re.I)]
+                    # VN 2026-11-30: กรอบปากกาในภาพสแกน = เครื่องหมายของลูกค้าแบบเดียวกับกรอบแดงบน PDF ; คำ (สำหรับกรอบที่ครอบ
+                    # บางส่วนของบรรทัด) แบ่งจากบรรทัด OCR ตามสัดส่วนตัวอักษร
+                    _words = []
+                    for _l in _bl_l:
+                        _cw = (_l['x1'] - _l['x']) / max(len(_l['t']), 1)
+                        for _m in re.finditer(r'\S+', _l['t']):
+                            _words.append((_l['x'] + _cw * _m.start(), _l['y'], _l['x'] + _cw * _m.end(), _l['y'] + 8, _m.group(0)))
+                    return parse_blform(_bl_l, A[p - 1], p, gap_cut=True, boxes=ink_rects(doc[p - 1]), words=_words).get(bl)
+                rb = _rb_of(ol)
+                # ตัวเลขที่ OCR อ่านแล้วไม่ตรง MF: อ่านซ้ำที่ 200 / 400 dpi แล้วใช้ค่าที่อ่านได้ตรงกันอย่างน้อย 2 ครั้ง
+                # (เลข 0 มีขีดที่ 300 dpi อ่านเป็น 9: '12,39ø' — KMGY 2026-12-11 หน้า 9) ; หน้าเว็บ OCR ครั้งเดียว
+                _mf = man_bls.get(bl) if isinstance(man_bls, dict) else None
+                if rb and _mf and BROWSER_OCR is None:
+                    _mv = {'gw': be.num(_mf.get('gw')), 'meas': be.num(_mf.get('meas')), 'pkgs': be.pkgnum(_mf.get('pkg_hdr'))}
+                    _bad = [k for k in _mv if rb.get(k) is not None and _mv[k] is not None and abs(rb[k] - _mv[k]) > 0.001]
+                    if _bad:
+                        _alt = [x for x in (_rb_of(_ocr_join_sl(ocr_page(doc[p - 1], dpi=d))) for d in (200, 400)) if x]
+                        for k in _bad:
+                            _vs = Counter(v for v in [rb.get(k)] + [x.get(k) for x in _alt] if v is not None)
+                            _v, _c = _vs.most_common(1)[0] if _vs else (None, 0)
+                            if _c >= 2 and _v != rb[k]:
+                                rb[k] = _v
                 if rb and rb.get('gw'):         # อ่านคอลัมน์น้ำหนักได้ = จับแนวฟอร์มได้ (จำนวนหีบห่ออาจว่างถ้าเลขเลอะ)
                     for k, v in r.items():      # ช่องที่ BLFORM ว่าง (เช่น STATUS CY/CY ที่พิมพ์บนฟอร์ม) เติมจากตัวอ่านเดิม
                         if k != 'pages' and v not in (None, '') and rb.get(k) in (None, ''):
@@ -3237,10 +3328,10 @@ def _subseq_extra(m_txt, e_txt):
 
 
 # ข้อความ DG ใน DESC (ตรวจในช่อง DG แล้ว) — 'UN 3077' 'UN NO: 2265' 'UN NO.: 2922' 'CLASS: 3' 'CLASS:8+6.1' 'CL9' '9/3082'
-_DG_TOK = (r"\bUN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS\s*:?\s*\d(?:\.\d)?(?:\s*\+\s*\d(?:\.\d)?)*"
+_DG_TOK = (r"(?:\b|(?<=\d))UN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS\s*:?\s*\d(?:\.\d)?(?:\s*\+\s*\d(?:\.\d)?)*"
            r"|\bCL\.?\s?\d(?:\.\d)?\b|\b\d(?:\.\d)?\s*/\s*\d{4}\b")
 # ประโยค transit ท้าย DESC ('IN TRANSIT SHIPMENT FROM … TO MYANMAR …') — ตรวจในช่อง TRANSIT แล้ว
-_TR_TOK = r"\b(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT|CARGO\s+TRANSIT\s+TO)\b.*$"   # 'CARGO TRANSIT TO MYANMAR …' CHBA
+_TR_TOK = r"\b(?:CARGO\s+)?(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT|CARGO\s+TRANSIT\s+TO)\b.*$"   # 'CARGO TRANSIT TO MYANMAR …' CHBA
 # คำสั่งอุณหภูมิตู้เย็นใน DESC — ตรวจในช่อง REEFER TEMP แล้ว
 # 'TEMPERATURE OF -18 DEGREES OF CELSIUS.' (SWBT p.22 2026-12-02)
 _TEMP_TOK = (r"(?:(?:CONTAINER\s+)?TO\s+BE\s+SET\s+AT|TEMP(?:ERATURE)?\.?\s*(?:[:=]|OF)?|SET\s+AT)\s*(?:MINUS|-|\+)?\s*\d+(?:\.\d+)?"
@@ -3311,6 +3402,11 @@ def apply_bundle_rules(MAN, ENT):
             e['cons_note'] = (e.get('cons_note', '') + ' ; ' if e.get('cons_note') else '') + \
                 f"CONSIGNEE ตรง — MF ใส่ที่อยู่ต่อท้ายชื่อ ({_mc[len(e['cons']):].strip()[:60]}…)"
             e['cons'] = _mc
+        # 'AS PER ATTACHED CONTAINER' ไม่มีใบแนบ: จำนวนตู้ตาม SAY (20'X10) = จำนวนตู้ใน MF → ใช้เลขตู้ MF (ส้ม ตรวจด้วยตา)
+        if e.get('cont_attached') and not e.get('cont') and MAN.get(bl) \
+                and len(MAN[bl].get('cont') or []) == e['cont_attached']:
+            e['cont'] = ';'.join(MAN[bl]['cont'])
+            e['cont_att_ok'] = e['cont_attached']
         # ENTER ไม่บอก MEAS. และ MF = 0.000 → ตรงกัน (ไม่มีทั้ง 2 ฝั่ง) — KODAI KUS 2026-11-30
         if e.get('meas') is None and MAN.get(bl) and be.num(MAN[bl].get('meas')) == 0:
             e['meas'] = 0.0
@@ -3508,6 +3604,24 @@ def annotate_report(outpath, MAN, ENT, info):
                     ws.cell(r, c).fill = f_org
                 s = ws.cell(r, c_sum)
                 s.value = "⚠ อ่านด้วย OCR — ตรวจด้วยตา" + (f" ; {s.value}" if s.value and 'ผ่าน' not in str(s.value) else '')
+            if ENT[bl].get('stamp_status') and not ENT[bl].get('status_raw'):
+                c_st = head.index('STATUS (ENTER)') + 1
+                ws.cell(r, c_st).value = '⚠ ตรายาง STATUS (อ่านไม่ได้)'
+                ws.cell(r, c_st).fill = f_org
+                prefix += (f"⚠ STATUS เป็นตรายาง (ภาพ) ที่หน้า {ENT[bl]['stamp_status']} — อ่านอัตโนมัติไม่ได้ "
+                           f"ตรวจด้วยตากับ MF ({(MAN.get(bl) or {}).get('status') or '-'}) ; ")
+                s = ws.cell(r, c_sum)
+                s.value = "⚠ STATUS ตรายาง — ตรวจด้วยตา" + (f" ; {s.value}" if s.value and 'ผ่าน' not in str(s.value) else '')
+                if 'ไม่ตรง' not in str(s.value):
+                    s.fill = f_org
+            if ENT[bl].get('cont_att_ok'):
+                c_ct = head.index('CNTRS NO. (ENTER)') + 1
+                ws.cell(r, c_ct).value = f"AS PER ATTACHED CONTAINER ({ENT[bl]['cont_att_ok']} ตู้ — ไม่มีใบแนบ)"
+                ws.cell(r, c_ct).fill = f_org
+                prefix += (f"CONTAINER: ENTER เขียน AS PER ATTACHED CONTAINER แต่ไม่มีใบแนบเลขตู้ — จำนวนตู้ "
+                           f"{ENT[bl]['cont_att_ok']} ตู้ตรงกับ MF ตรวจเลขตู้ด้วยตา ; ")
+            elif ENT[bl].get('cont_attached') is not None and not ENT[bl].get('cont'):
+                prefix += "CONTAINER: ENTER เขียน AS PER ATTACHED CONTAINER แต่ไม่มีใบแนบเลขตู้ ; "
             if ENT[bl].get('bl_typo'):
                 prefix += f"⚠ เลข B/L ใน ENTER พิมพ์เป็น {ENT[bl]['bl_typo']} (ผิด 1 ตัว) — เทียบกับ {bl} แทน ; "
                 s = ws.cell(r, c_sum)

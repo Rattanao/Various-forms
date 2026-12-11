@@ -62,7 +62,8 @@ pymupdf.Page.get_text = _clean_get_text
 CONT_RE    = re.compile(r'[A-Z]{4}\d{6,7}')                      # เลขตู้ ISO 6346
 TRANSIT_RE = re.compile(r'IN[\s-]?TRANSIT|TRANS[\s-]?S?HIP(?:MENT)?|TRANSIT\s*PORT', re.I)
 # [bundle-enter-check] 2026-11-27: MF 'CLASS: 9, UN: 3077HS CODE' (มี ':' และ HS ติดท้าย) ก็เป็น DG
-DG_RE      = re.compile(r'\bCLASS\s*:?\s*[0-9]|\bUN\s*[-: ]?\s*\d{4}(?!\d)', re.I)
+# [bundle-enter-check] MF พิมพ์ติดกัน 'H1234UN 3077' (KMGY 2026-12-11) — UN หลังตัวเลขก็นับ
+DG_RE      = re.compile(r'\bCLASS\s*:?\s*[0-9]|(?:\b|(?<=\d))UN\s*[-: ]?\s*\d{4}(?!\d)', re.I)
 
 
 def find_dg(*txts):
@@ -706,6 +707,11 @@ def parse_manifest(path):
             for cc in (_cell(rows[j], MARKS_COL), _cell(rows[j], DESC_COL)):
                 if cc and DG_RE.search(cc) and not rec['dg']:
                     rec['dg'] = find_dg(cc)
+                    rec['_dgt'] = cc
+                elif cc and DG_RE.search(cc) and rec.get('_dgt') and not ('CLASS' in rec['dg'] and 'UN' in rec['dg']):
+                    # [bundle-enter-check] UN กับ CLASS อยู่คนละบรรทัด ('…H1234UN 3077' / 'CLASS 9', KMGY 2026-12-11)
+                    rec['_dgt'] += ' ' + cc
+                    rec['dg'] = find_dg(rec['_dgt'])
                 if cc and re.search(r'REEFER|TEMP|อุณหภูมิ', cc, re.I) and not rec['reefer']:
                     rec['reefer'] = find_temp(cc)
             c10 = _cell(rows[j], DESC_COL)
