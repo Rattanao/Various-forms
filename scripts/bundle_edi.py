@@ -2959,7 +2959,10 @@ def _ocr_fill_ink(pg, ol, dpi=300):
     out, used = [], set()
     for l in ol:
         best = max((a for a in add if ov(l, a)), key=an, default=None) if inr(l) else None
-        if best is not None and an(best) >= an(l) + 3 and id(best) not in used:
+        # ตัวเลขที่รอบปกติอ่านได้ต้องยังอยู่ครบในรอบลบหมึก — ไม่ให้รอบลบหมึกเปลี่ยนเลข (job-06 หน้า 141: 'UN:3082' → 'UN:3982')
+        nums = lambda l: re.findall(r'\d+', l['t'])
+        if best is not None and an(best) >= an(l) + 3 and id(best) not in used \
+                and all(n in nums(best) for n in nums(l)):
             out.append(best)
             used.add(id(best))
         else:
