@@ -343,7 +343,11 @@ FORWARDER_PAGES = [
     ('SHARED_PLANET', lambda ns, ls: 'B/LCHANGENO' in ns and 'HB/LNO' in ns and _has_line(ls, r'^CNTR\s*NO\.?\s*:')),   # layout K
     ('SHARED_UNIONWORLD', lambda ns, ls: 'B/LCHANGENO' in ns and 'HB/LNO' in ns and _has_line(ls, r'^STATUS\s*=')),    # layout I
     ('SHARED_AGN', lambda ns, ls: 'B/LCHANGENO' in ns and 'HB/LNO' not in ns
-                                  and 'UNICORNGLOBALLOGISTICS' not in ns),   # UNICORN = TABLE + โปรไฟล์ (SWDN 2026-11-27)                                     # layout D (AGN / Handle Inter)
+                                  and 'UNICORNGLOBALLOGISTICS' not in ns
+                                  # Intention Freight 'AMENDMENT' (HAHM VN 2026-12-11; หัวกระดาษเป็นภาพ) — ตารางป้าย/ค่า
+                                  # 'QUANTITY' / 'Measurement' / 'CONT NO.' ทีละแถว → LETTER + โปรไฟล์
+                                  and not (_has_line(ls, r'^QUANTITY$') and _has_line(ls, r'^MARKS$')
+                                           and _has_line(ls, r'^CONT\s*NO\.?$'))),   # UNICORN = TABLE + โปรไฟล์ (SWDN 2026-11-27)                                     # layout D (AGN / Handle Inter)
     ('SHARED_LAYOUTB', lambda ns, ls: 'MARKS&NOS' in ns and 'DESCRIPTIONSOFGOODS' in ns and 'GROSSWT.&MEAS' in ns),  # layout B (Able / Quality)
 ]
 # หน้าต่อเนื่อง/ใบปะหน้าของฟอร์มเดียวกัน (ลายเซ็นพิมพ์แค่หน้าแรก เช่นหน้า 2… ของ Able/Quality, ใบปะหน้า Freight Links)
@@ -380,6 +384,16 @@ def join_forwarder_pages(kinds, L):
     return kinds
 
 
+def scanner_text_only(pg):
+    """หน้าสแกนที่เครื่องสแกนใส่ชั้นข้อความ OCR ล่องหน (render mode 3) และไม่มีข้อความที่มองเห็นเลย — HAHM VN 2026-12-11
+       หน้า 55: ชั้นข้อความอ่าน B/L COPY ผิดเกือบหมด ('5LHIP.PER'S 4tg.4PjL') → ถือเป็นหน้าสแกน ให้ OCR ของเราอ่าน"""
+    try:
+        tr = pg.get_texttrace()
+    except Exception:
+        return False
+    return bool(tr) and all(t.get('type') == 3 for t in tr) and len(pg.get_image_info()) >= 1
+
+
 def page_kind(pg, lines):
     # ชนิดหน้าดูจากข้อความของหน้าเอง — ไม่ใช่ข้อความ OCR ในภาพที่วางทับ (สกรีนช็อต B/L มี SHIPPER'S LOAD) KUS 2026-11-30
     ns = nospace(' '.join(l['t'] for l in lines if not l.get('img_ocr')))
@@ -410,6 +424,9 @@ def page_kind(pg, lines):
             k in ns for k in ('ARRIVALNOTICE', 'BILLOFLADING', 'PORTOFLOADING', 'PLACEOFRECEIPT'))):
         return 'BLFORM'
     up = [l['t'].upper() for l in lines]
+    _pf = _profile_for(lines)
+    if _pf and _pf.get('cells'):
+        return 'LETTER'     # ตารางป้าย|ค่า ที่มีโปรไฟล์ (Intention Freight — ป้าย CONSIGNEE/QUANTITY/… ทีละแถว ไม่ใช่หัวตาราง)
     if any(u in ('CONSIGNEE',) for u in up) and any(u.startswith('QUANTITY') for u in up) \
             and any(u.startswith('DESCRIPTION') for u in up) \
             and any(u.startswith('GROSS WEIGHT') or u.startswith('WEIGHT/VOLUME') or u == 'G.W.' for u in up):
@@ -417,6 +434,8 @@ def page_kind(pg, lines):
         return 'TABLE'
     if len(lines) <= 3 and not BL_TXT_RE.search(ns):
         return 'SCAN'       # ภาพสแกนที่มีแค่ FreeText แปะทับ (เช่นเลขตู้)
+    if scanner_text_only(pg):
+        return 'SCAN'       # ชั้นข้อความ OCR ของเครื่องสแกนที่อ่านเป็นฟอร์มไม่ได้ (HAHM VN 2026-12-11 หน้า 55)
     return 'LETTER'
 
 
@@ -1055,6 +1074,9 @@ def parse_table_page(lines, annots, page):
         rows[bl] = rec
     page_status = [_status_value(lines, l) for l in lines
                    if re.match(r'^\s*STATUS\b', l['t'], re.I) and not any(ay - 4 <= l['y'] < end_y for ay, _ in anchors[:1])]
+    # คำไทยล้วน ('ลากตู้') ที่พิมพ์ใต้ตาราง นอกแถวของ B/L (Unique Freight Services — HAHM VN 2026-12-11 หน้า 54)
+    page_status += [clean_status([l['t'].strip(' *"')]) for l in lines if l['y'] > end_y
+                    and re.fullmatch(r'[\u0E00-\u0E7F\s*"]+', l['t'].strip()) and is_status_line(l['t'])]
     page_conts = conts_in(*[l['t'] for l in lines if l['y'] < hy], *[a['t'] for a in annots])
     for a in annots:
         if is_status_line(a['t']):
@@ -1374,6 +1396,33 @@ FORM_PROFILES = [
     # (ฟอร์ม LPK รุ่นเก่า MARKS / NO.OF PACKAGES / GROSS WEIGHT / MEASUERMENT + 'CNEE :' — job-06 หน้า 36 — อ่านด้วยตัวอ่านจดหมายเดิม)
     # RENOWN TRANSPORT (KMGY 2026-12-11 หน้า 25) — 'O B/L NO.' + ตาราง MARKS & NO. / NO. OF PKGS / DESCRIPTION OF GOODS /
     # GROSS WEIGHT / CBM ; ใต้ตาราง 'CY-CY ABCU0000000 20'' (STATUS + ตู้) และ 'CONSIGNEE: …'
+    # Intention Freight 'AMENDMENT' (HAHM VN 2026-12-11 หน้า 25-26) — ตาราง 2 ช่อง ป้ายซ้าย (CONSIGNEE / MARKS / QUANTITY /
+    # DESCRIPTION / GROSS WEIGHT / Measurement / STATUS / CONT NO.) ค่าขวา, DESCRIPTION หลายบรรทัด ; 'B/L Change no.' ไม่ใช่ฟอร์ม AGN
+    {'name': 'INTENTION FREIGHT', 'vx': 140,
+     'sig': r'B/L\s+Change\s+no\.(?=[\s\S]*\bQUANTITY\b)(?=[\s\S]*\bGROSS\s+WEIGHT\b)(?=[\s\S]*\bCONT\s+NO\.)',
+     'cells': {'CONS': r'^CONSIGNEE$', 'MARKS': r'^MARKS$', 'PKG': r'^QUANTITY$', 'DESC': r'^DESCRIPTION$',
+               'GW': r'^GROSS\s+WEIGHT$', 'MEAS': r'^Measurement$', 'STATUS': r'^STATUS$', 'CONT': r'^CONT\s*NO\.?$'}},
+    # UNITED MARINE LOGISTIC (UMAC) 'AMENDMENT OF MANIFEST' (HAHM VN 2026-12-11 หน้า 28) — ตาราง MARKS / NO. OF PKGS /
+    # DESCRIPTION OF GOODS / WEIGHT & MEAS. ('1,234.50 KGS.' + '12.000 CBM') ; ใต้ตาราง 'CONSIGNEE :' 'STATUS : CY / CY'
+    {'name': 'UNITED MARINE LOGISTIC', 'sig': r'UNITED\s+MARINE\s+LOGISTIC',
+     'hdr': {'MARKS': 'MARKS', 'NO. OF PKGS': 'PKG', 'DESCRIPTION OF GOODS': 'DESC', 'WEIGHT & MEAS.': 'GW'},
+     'rx': {'CONS': r'^CONSIGNEE\s*:\s*(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$', 'CONT': r'^CONTAINER\s*:\s*(.+)$'},
+     'stop': r'^(CONSIGNEE|STATUS|WE\s+HEREBY)'},
+    # Scan Global Logistics 'CORRECTION INWARD MANIFEST' (HAHM VN 2026-12-11 หน้า 30, แนวนอน) — B/L ที่ 'OB/L NO.:' ;
+    # ตาราง BL CHANGE NO. / CONSIGNEE NAME / PACKAGES ('2' + 'PACKAGES' ใต้กัน) / SHIPPING MARKS / DESCRIPTION OF GOODS /
+    # G.W./KGS / M3/CBM ; '"ลากตู้"' สีแดงในแถว TOTAL ; ไม่มีเลขตู้ ; หัวตารางชั้นเดียว (คำ 'PACKAGES' ในช่องไม่ใช่หัว)
+    {'name': 'SCAN GLOBAL LOGISTICS', 'sig': r'CORRECTION\s+INWARD\s+MANIFEST', 'hdr_tol': 10,
+     'hdr': {'BL CHANGE NO.': 'BL', 'CONSIGNEE NAME': 'CONS', 'PACKAGES': 'PKG', 'SHIPPING MARKS': 'MARKS',
+             'DESCRIPTION OF GOODS': 'DESC', 'G.W./KGS': 'GW', 'M3/CBM': 'MEAS'},
+     'stop': r'^(TOTAL|KINDLY)'},
+    # Vanguard Logistics 'Amendment Form' (HAHM VN 2026-12-11 หน้า 45; โลโก้เป็นภาพ — จับจาก 'vanguardlogistics.com') —
+    # 'Consignee :' ซ้าย ชื่อตัวใหญ่ขวา ; ตาราง Marks & Nos. / Packages No. & Description of goods / G.W. & Meas(cbm) ;
+    # 'STATUS:' + '** CY/CY **'
+    {'name': 'VANGUARD LOGISTICS', 'sig': r'vanguardlogistics\.com',
+     'hdr': {'Marks & Nos.': 'MARKS', 'Packages No.': 'QTYDESC', '& Description of goods': 'QTYDESC', 'G.W. &': 'GW',
+             'Meas(cbm)': 'GW'},
+     'rx': {'CONS': r'^Consignee\s*:\s*(.+)$', 'STATUS': r'^STATUS\s*:\s*\**\s*(.+?)\s*\**$'},
+     'stop': r'^(STATUS|CONTAINER\s+DEPOSIT|We,|\*+\s*(?:CY|CFS|FCL|LCL)\b)'},
     {'name': 'RENOWN TRANSPORT', 'sig': r'RENOWN\s+TRANSPORT',
      'hdr': {'MARKS & NO.': 'MARKS', 'NO. OF PKGS': 'PKG', 'DESCRIPTION OF GOODS': 'DESC', 'GROSS WEIGHT / CBM': 'GW'},
      'rx': {'CONS': r'^CONSIGNEE\s*:\s*(.+)$', 'STATUS': r'^((?:CY|CFS)\s*[-/]\s*(?:CY|CFS))\b',
@@ -1861,7 +1910,7 @@ def apply_profile(rec, lines, annots):
     hdr, hl = {}, []
     for l in sorted(body, key=lambda l: l['y']):
         k = labels.get(_sp(l['t']))
-        if k and (not hl or l['y'] - hl[0]['y'] < 30):      # หัวตาราง 1–2 ชั้นแรกเท่านั้น
+        if k and (not hl or l['y'] - hl[0]['y'] < pf.get('hdr_tol', 30)):      # หัวตาราง 1–2 ชั้นแรกเท่านั้น
             hl.append(l)
             hdr.setdefault(k, l)
     if len(hdr) < pf.get('min_hdr', 3):
@@ -2013,6 +2062,60 @@ def _letter_blocks(lines):
         return [lines]
     edges = [-1e9] + [c - 2 for c in cuts] + [1e9]
     return [[l for l in lines if a <= l['y'] < b] for a, b in zip(edges, edges[1:])]
+
+
+def parse_label_attached(lines, annots, page):
+    """Uni-Global 'ATTACHED SHEETS' (HAHM VN 2026-12-11 หน้า 44): หลาย B/L ต่อหน้า — แต่ละช่วงมีแถวสินค้า
+       MARKS NO. | PACKAGES ('122' + 'PACKAGES') | DESCRIPTION OF GOODS แล้วตามด้วย 'CONSIGNEE [n] : …', 'CTRN NO : ตู้/ขนาด'
+       + 'G.W.: … KGS.', 'B/L NO : HASL…' + 'MEAS: … CBMS.' ; STATUS เป็น FreeText 'STATUS: CY' ใต้แถวสินค้า
+       — ช่วงของ B/L = ระหว่างบรรทัด B/L NO ก่อนหน้าถึงบรรทัด B/L NO ของตัวเอง"""
+    if not any(re.fullmatch(r'ATTACHED\s+SHEETS?', l['t'].strip(), re.I) for l in lines):
+        return {}
+    hdr = next((l for l in lines if re.fullmatch(r'MARKS?\s*(?:NO\.?|&\s*NOS?\.?)', l['t'].strip(), re.I)), None)
+    labs = sorted((l for l in lines if re.fullmatch(r'B\s*/\s*L\s*NO\.?', l['t'].strip(), re.I)), key=lambda l: l['y'])
+    if not hdr or not labs:
+        return {}
+    row = lambda y, x0: [o for o in lines if abs(o['y'] - y) < 3 and o['x'] > x0 and o['t'].strip() != ':']
+    if not all(any(BL_TXT_RE.fullmatch(nospace(o['t'])) for o in row(lb['y'], lb['x'])) for lb in labs) \
+            or not any(re.match(r'^CTRN\s*NO|^CONSIGNEE\s*\[', l['t'].strip(), re.I) for l in lines):
+        return {}
+    xs = {k: next((o['x'] for o in lines if abs(o['y'] - hdr['y']) < 3 and re.match(rx, o['t'].strip(), re.I)), None)
+          for k, rx in (('PKG', r'^PACKAGES?'), ('DESC', r'^DESCRIPTION'))}
+    if None in xs.values():
+        return {}
+    out, prev = {}, hdr['y'] + 5
+    for lb in labs:
+        bl = next(nospace(o['t']) for o in row(lb['y'], lb['x']) if BL_TXT_RE.fullmatch(nospace(o['t'])))
+        blk = [l for l in lines if prev < l['y'] <= lb['y'] + 3 and not in_annot(l, annots)]
+        ab = [a for a in annots if prev < a['rect'].y0 <= lb['y'] + 3]
+        prev = lb['y'] + 3
+        rec = blank(bl, page)
+        cl = next((l for l in blk if re.match(r'^CONSIGNEE', l['t'].strip(), re.I)), None)
+        gy = cl['y'] - 3 if cl else lb['y']
+        goods = sorted((l for l in blk if l['y'] < gy and not is_status_line(l['t'])), key=lambda l: (round(l['y']), l['x']))
+        rec['marks'] = ' '.join(l['t'].strip() for l in goods if l['x'] < xs['PKG'] - 10)
+        rec['desc'] = ' '.join(l['t'].strip() for l in goods if l['x'] >= xs['DESC'] - 10)
+        pk = ' '.join(l['t'].strip() for l in goods if xs['PKG'] - 10 <= l['x'] < xs['DESC'] - 10)
+        if pk:
+            rec['pkgs'], rec['pkgtype'] = split_pkg(pk)
+        if cl:
+            rec['cons'] = ' '.join(o['t'].strip() for o in row(cl['y'], cl['x'] + 20))
+        for l in blk:
+            t = l['t'].strip()
+            m = re.match(r'^G\.?\s*W\.?\s*:\s*([\d,]+(?:\.\d+)?)', t, re.I)
+            if m:
+                rec['gw'] = be.num(m.group(1))
+            m = re.match(r'^MEAS\.?\s*:\s*([\d,]+(?:\.\d+)?)', t, re.I)
+            if m:
+                rec['meas'] = be.num(m.group(1))
+        rec['cont'] = ';'.join(conts_in(*[l['t'] for l in blk if re.match(r'^[A-Z]{4}\d{7}', l['t'].strip())]))
+        st = [q for a in ab for q in a['lines'] if is_status_line(q)] + [l['t'] for l in blk if is_status_line(l['t'])]
+        if st:
+            rec['status_raw'] = clean_status(st)
+        rec['combined_text'] = False
+        rec['attached_sheet'] = True
+        out[bl] = finish(rec)
+    return out
 
 
 def parse_letter(lines, annots, page, allow_no_bl=False):
@@ -2426,6 +2529,19 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                     r['rider_marks'] = marks
                 if rdesc:
                     r['rider_desc'] = rdesc
+                    # กรอบแดงของลูกค้าในหน้า RIDER (HAHM VN 2026-12-11 หน้า 34: 4 กรอบรอบบรรทัดชื่อสินค้า)
+                    # = ตรวจเฉพาะข้อความในกรอบ แบบเดียวกับกรอบแดงในช่องรายละเอียดของ B/L
+                    _bx = red_boxes(doc[p - 1])
+                    _di = next((l for l in ls if 'DESCRIPTIONINFORMATION' in nospace(l['t'])), None)
+                    _in = [l['t'].strip() for l in sorted(ls, key=lambda l: (l['y'], l['x']))
+                           if _di and l['y'] > _di['y'] + 3 and not in_annot(l, an)
+                           and any(b.y0 - 2 <= l['y'] + 4 <= b.y1 + 2 and b.x0 - 2 < l['x1'] and l['x'] < b.x1 + 2
+                                   and min(l['x1'], b.x1) - max(l['x'], b.x0) >= 0.5 * max(l['x1'] - l['x'], 1)
+                                   # ขอบกรอบที่พาดกลางตัวอักษรบรรทัดถัดไป (บรรทัดขนาดบรรจุใต้กรอบ) = ไม่ได้อยู่ในกรอบ
+                                   and not any(l['y'] + 2 < e < l['y'] + 9.5 for e in (b.y0, b.y1))
+                                   for b in _bx)]
+                    if _in:
+                        r['rider_desc_boxed'] = ' '.join(_in)
                 if typed and not r['status_raw']:
                     r['status_raw'] = clean_status(typed)
                 rc =conts_in(*[l['t'] for l in ls])          # << Container Information >> (KUS 2026-11-30)
@@ -2451,8 +2567,8 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
         elif kind == 'LETTER' and _is_kn(ls):
             kn_last = parse_kn_page(ls, an, p, kn_last, put)
         elif kind == 'LETTER':
-            recs = {}
-            for blk in _letter_blocks(ls):        # จดหมายเดียวหลาย B/L (ENTER B/L … / ____ / ENTER B/L …A)
+            recs = parse_label_attached(ls, an, p)      # ใบแนบหลาย B/L แบบป้าย (Uni-Global — HAHM VN 2026-12-11)
+            for blk in _letter_blocks(ls) if not recs else ():   # จดหมายเดียวหลาย B/L (ENTER B/L … / ____ / ENTER B/L …A)
                 recs.update(parse_letter(blk, an, p))
             if not recs:
                 nr = parse_letter(ls, an, p, allow_no_bl=True)
@@ -2485,14 +2601,23 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                         lr['pages'] = sorted(set(lr['pages'] + rec['pages']))
                         continue
                     rec.pop('attached_desc', None)
-                apply_profile(rec, ls, an)
+                if not rec.get('attached_sheet'):
+                    apply_profile(rec, ls, an)
                 if bl in LETTERS:              # B/L เดียวกันหลายหน้า: เติมช่องที่ยังว่าง ไม่ทับของเดิม
                     lr = LETTERS[bl]
                     lr['pages'] = sorted(set(lr['pages'] + rec['pages']))
+                    if rec.pop('attached_sheet', None):
+                        # ใบแนบรายละเอียดราย B/L (Uni-Global) ชัดกว่าจดหมายหน้าแรก ('AS PER ATTACHED SHEET' + ตู้ของ B/L อื่น)
+                        for k in ('cons', 'cont', 'pkgs', 'pkgtype', 'gw', 'meas', 'marks', 'desc', 'status_raw'):
+                            if rec.get(k) not in (None, ''):
+                                lr[k] = rec[k]
+                        lr['dg'], lr['reefer'] = rec['dg'] or lr.get('dg', ''), rec['reefer'] or lr.get('reefer', '')
+                        continue
                     for k, v in rec.items():
                         if k != 'pages' and v not in (None, '') and lr.get(k) in (None, ''):
                             lr[k] = v
                     continue
+                rec.pop('attached_sheet', None)
                 LETTERS[bl] = rec
                 if rec.get('profile') and re.match(r'AS\s*PER\s*ATTACHED', rec.get('desc') or '', re.I):
                     pending_rider = (p, rec)
@@ -2525,8 +2650,11 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
         if rcn:
             rec['cont'] = ';'.join(dict.fromkeys([c for c in (rec.get('cont') or '').split(';') if c] + rcn.split(';')))
         rd = rec.pop('rider_desc', '')
+        rdb = rec.pop('rider_desc_boxed', '')
         if rd and (not rec['desc'] or re.search(r'AS\s*PER\s*ATTACHED', rec['desc'], re.I)):
             rec['desc'] = rd
+            if rdb and not rec.get('desc_boxed'):
+                rec['desc_boxed'], rec['desc_boxed_full'] = rdb, rd
 
     # จดหมาย: B/L ที่มีฟอร์มโครงสร้างอยู่แล้ว ใช้จดหมายเติมเฉพาะช่องว่าง (STATUS ฯลฯ);
     # จดหมาย 'CONSIGNEE AS PER ATTACHED SHEET' ส่ง STATUS ให้ B/L ย่อยทุกตัวของ B/L นั้นด้วย
@@ -2570,7 +2698,7 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
             ocr_todo.remove(p)
             scans[:] = [s for s in scans if s['page'] != p]
         for p in ocr_todo:
-            ol = _ocr_join_sl(OL.get(p) or ocr_page(doc[p - 1]))
+            ol = _ocr_join_sl(_ocr_fill_ink(doc[p - 1], OL.get(p) or ocr_page(doc[p - 1])))
             pool = {b: (man_bls[b] if isinstance(man_bls, dict) else {}) for b in man_bls}
             bl = _ocr_bl(ol, pool)                     # เทียบกับ MF ทุก B/L แล้วค่อยดูว่ามี ENTER จากข้อความแล้วหรือยัง
             done = bl if bl in ENT else None
@@ -2661,7 +2789,8 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                     _mv = {'gw': be.num(_mf.get('gw')), 'meas': be.num(_mf.get('meas')), 'pkgs': be.pkgnum(_mf.get('pkg_hdr'))}
                     _bad = [k for k in _mv if rb.get(k) is not None and _mv[k] is not None and abs(rb[k] - _mv[k]) > 0.001]
                     if _bad:
-                        _alt = [x for x in (_rb_of(_ocr_join_sl(ocr_page(doc[p - 1], dpi=d))) for d in (200, 400)) if x]
+                        _alt = [x for x in (_rb_of(_ocr_join_sl(_ocr_fill_ink(doc[p - 1], ocr_page(doc[p - 1], dpi=d), d)))
+                                            for d in (200, 400)) if x]
                         for k in _bad:
                             _vs = Counter(v for v in [rb.get(k)] + [x.get(k) for x in _alt] if v is not None)
                             _v, _c = _vs.most_common(1)[0] if _vs else (None, 0)
@@ -2748,8 +2877,9 @@ BROWSER_OCR = None
 OCR_WANTED = set()
 
 
-def ocr_page(pg, dpi=300):
-    """คืนบรรทัด OCR แบบเดียวกับ page_lines (พิกัด pt) — ไม่มี OCR (ไม่ใช่ Windows) คืน []"""
+def ocr_page(pg, dpi=300, noink=False):
+    """คืนบรรทัด OCR แบบเดียวกับ page_lines (พิกัด pt) — ไม่มี OCR (ไม่ใช่ Windows) คืน []
+       noink: ลบหมึกปากกาสี (จุดที่สีจัด) ออกก่อน OCR — กรอบปากกาที่ตีชิดบรรทัดทำให้ OCR อ่านบรรทัดนั้นไม่ออก"""
     if BROWSER_OCR is not None:
         raw = BROWSER_OCR.get(pg.number)
         if raw is None:
@@ -2764,6 +2894,17 @@ def ocr_page(pg, dpi=300):
     import hashlib
     # แคชผล OCR ตามเนื้อภาพ (ชุดใหญ่ 300 หน้า/สแกน 100 หน้า รันซ้ำไม่ต้อง OCR ใหม่) — อยู่ในโฟลเดอร์ temp ของเครื่อง
     pix = pg.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
+    if noink:
+        try:
+            import numpy as np
+            rgb = pg.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB)
+            a = np.frombuffer(rgb.samples, dtype=np.uint8).reshape(rgb.height, rgb.stride)[:, :rgb.width * 3]
+            a = a.reshape(rgb.height, rgb.width, 3).astype(np.int16)
+            g = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)[:, :pix.width].copy()
+            g[(a.max(axis=2) - a.min(axis=2)) > 60] = 255
+            pix = pymupdf.Pixmap(pymupdf.csGRAY, pix.width, pix.height, g.tobytes(), False)
+        except Exception:
+            return []
     cdir = os.path.join(tempfile.gettempdir(), 'bundle_enter_ocr_cache')
     cfile = os.path.join(cdir, hashlib.md5(pix.samples).hexdigest() + '.json')
     raw = None
@@ -2796,6 +2937,36 @@ def ocr_page(pg, dpi=300):
                 pass
     k = 72 / dpi
     return [{'x': l['x'] * k, 'y': l['y'] * k, 'x1': l['x1'] * k, 't': l['t']} for l in raw if l.get('t')]
+
+
+def _ocr_fill_ink(pg, ol, dpi=300):
+    """บรรทัดพิมพ์ที่ลูกค้าตีกรอบ/ขีดด้วยปากกาสีก่อนสแกน: OCR อ่านบรรทัดในกรอบหาย/ผิด (HAHM VN 2026-12-11 หน้า 37:
+       กรอบปากกาน้ำเงินรอบบรรทัดชื่อสินค้า หายทั้งบรรทัด) → OCR อีกรอบแบบลบหมึกสี
+       แล้วใช้บรรทัดของรอบนั้นแทนบรรทัดที่อยู่ในกรอบปากกา (หน้าเว็บไม่มีรอบนี้)"""
+    if BROWSER_OCR is not None or not ol:
+        return ol
+    rs = ink_rects(pg)
+    if not rs:
+        return ol
+    inr = lambda l: any(r.x0 - 2 <= (l['x'] + l['x1']) / 2 <= r.x1 + 2 and r.y0 - 2 <= l['y'] + 4 <= r.y1 + 2 for r in rs)
+    add = [l for l in ocr_page(pg, dpi, noink=True) if inr(l)]
+    if not add:
+        return ol
+    ov = lambda a, b: abs(a['y'] - b['y']) < 5 and min(a['x1'], b['x1']) - max(a['x'], b['x']) > 0
+    an = lambda l: len(re.sub(r'[^A-Za-z0-9]', '', l['t']))
+    # ใช้รอบลบหมึกเฉพาะ (1) บรรทัดที่รอบปกติอ่านไม่เจอเลย หรือ (2) อ่านได้ยาวกว่าชัดเจน (≥ 3 ตัวอักษร/ตัวเลข) —
+    # รอบลบหมึกอ่านบรรทัดอื่นผิดได้ (ลบสีของตัวพิมพ์สีด้วย) จึงไม่ใช้แทนทั้งกรอบ
+    out, used = [], set()
+    for l in ol:
+        best = max((a for a in add if ov(l, a)), key=an, default=None) if inr(l) else None
+        if best is not None and an(best) >= an(l) + 3 and id(best) not in used:
+            out.append(best)
+            used.add(id(best))
+        else:
+            out.append(l)
+    # บรรทัดใหม่ต้องไม่ซ้อนบรรทัดเดิมเลย (ห่างแนวตั้ง ≥ 8pt หรือไม่ทับแนวนอน) — กันข้อความซ้ำ 'MODIFIED) MODIFIED)'
+    near = lambda a, b: abs(a['y'] - b['y']) < 8 and min(a['x1'], b['x1']) - max(a['x'], b['x']) > -5
+    return out + [a for a in add if id(a) not in used and not any(near(a, l) for l in ol)]
 
 
 def _ocr_num(t):
@@ -3441,7 +3612,7 @@ def apply_bundle_rules(MAN, ENT):
         # กฎผู้ใช้ (2026-11-03): MANIFEST '<ข้อความ> *AS PER ATTACHED SHEET*' — ถ้าทุกตัวอักษรก่อนคำนั้นตรงกับ
         # ต้นข้อความ ENTER (ไม่นับช่องว่าง/เครื่องหมาย) ถือว่าตรง ส่วนที่เหลือของ ENTER อยู่ใน ATTACHED SHEET
         for k in ('marks', 'desc') if m else ():
-            ma = re.search(r'\*?\s*AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D\s*SHEETS?\s*\*?', m.get(k) or '', re.I)
+            ma = re.search(r'\*?\s*AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D\s*S\s*H\s*E\s*E\s*T\s*S?\s*\*?', m.get(k) or '', re.I)
             if not ma or e.get(k + '_full'):
                 continue
             # กฎผู้ใช้ (2026-11-25): ตรวจแค่ 30 ตัวอักษรแรกก่อน AS PER ATTACHED SHEET — ตรงกันถือว่าถูก ไม่ต้องเตือน
@@ -3471,7 +3642,7 @@ def apply_bundle_rules(MAN, ENT):
                 _mk = re.sub(_rx, ' ', _mk, flags=re.I)
             _bk = re.sub(_TR_TOK, ' ', re.sub(_DG_TOK, ' ', bx, flags=re.I), flags=re.I)
             # MF '… *AS PER ATTACHED SHEET*' → กฎ 30 ตัวอักษรแรก (2026-11-25) ใช้กับข้อความในกรอบด้วย
-            _ap = re.search(r'\*?\s*AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D\s*SHEETS?\s*\*?', str(m.get(k) or ''), re.I)
+            _ap = re.search(r'\*?\s*AS\s*PER\s*A\s*T\s*T\s*A\s*C\s*H\s*E\s*D\s*S\s*H\s*E\s*E\s*T\s*S?\s*\*?', str(m.get(k) or ''), re.I)
             _pre = _an(str(m.get(k) or '')[:_ap.start()])[:30] if _ap else ''
             e[k] = m[k] if _an(_bk) and (_an(_bk) == _an(_mk) or (_pre and _an(_bk).startswith(_pre))) else bx
         # MARKS ไม่ได้ทำเครื่องหมาย (ลูกค้าทำที่ช่องอื่นแล้ว) = ไม่ได้แจ้ง → MF ต้องไม่มี MARKS (ว่าง / N/M) ; มี = เตือน
