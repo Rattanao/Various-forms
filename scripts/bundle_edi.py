@@ -96,6 +96,8 @@ def page_lines(pg):
             t = ''.join(s['text'] for s in l['spans']).replace('。', ' ').strip()
             # ชั้นข้อความ OCR ของเครื่องสแกนอ่าน ' เป็น I ('SHIPPERIS LOAD') — ป้ายสำคัญของ ARRIVAL NOTICE
             t = re.sub(r"\bSHIPPER\s*I\s*S\s+LOAD\b", "SHIPPER'S LOAD", t)
+            # ตัวอักษรควบ 'ti' ที่ฟอนต์แปลงเป็น '@' / '?' ('Descrip@on of goods' — H&FRIENDS HAHM 2026-12-11, job-01 'Descrip?on')
+            t = re.sub(r'(?<=[a-z])[@?](?=(?:on|ons|ty|ties)\b)', 'ti', t)
             if t:
                 x0, y0, x1, _ = _unrotate(pg, rot, *l['bbox'])
                 # ข้อความเดียวกันวาดซ้ำตำแหน่งเดิม (ตัวหนาแบบพิมพ์ทับ — FUKUYAMA KMBK หน้า 47) → เก็บครั้งเดียว
@@ -953,8 +955,14 @@ def parse_table_page(lines, annots, page):
         rec = blank(bl, page)
         parts = {k: [] for k in ('BL', 'MARKS', 'QTY', 'DESC', 'CONS', 'GW', 'HBL')}
         st = []
+        ann_ct = []
         for l in sorted(rl, key=lambda l: (l['y'], l['x'])):
             c = col_of(l['x'])
+            # เลขตู้ / '40hq' ที่ลูกค้าพิมพ์สีแดงทับใต้ตาราง (ORIENT STAR — HAHM 2026-12-11 หน้า 3) ไม่ใช่ DESC
+            if in_annot(l, annots) and (CONT2_RE.fullmatch(l['t'].strip()) or re.fullmatch(
+                    r"(?:\d+\s*X\s*)?\d{2}\s*'?\s*(?:HQ|HC|GP|DC|DV|RF|RH|OT|FR)", l['t'].strip(), re.I)):
+                ann_ct.append(l['t'])
+                continue
             if re.match(r'^\s*STATUS\b', l['t'], re.I):
                 st.append(_status_value(rl, l))
                 continue
@@ -996,7 +1004,7 @@ def parse_table_page(lines, annots, page):
                 hbl_conts.append(t)
             elif i + 1 < len(toks) and re.fullmatch(r'[A-Z]{3}[UJZ]?\d{0,6}', t) and CONT2_RE.fullmatch(t + toks[i + 1]):
                 hbl_conts.append(t + toks[i + 1])
-        rec['cont'] = ';'.join(conts_in(*parts['BL'], *parts['MARKS'], *parts['DESC'], ' '.join(hbl_conts)))
+        rec['cont'] = ';'.join(conts_in(*parts['BL'], *parts['MARKS'], *parts['DESC'], ' '.join(hbl_conts), *ann_ct))
         rec['status_raw'] = ' '.join(st)
         rows[bl] = rec
     page_status = [_status_value(lines, l) for l in lines
@@ -1225,6 +1233,15 @@ FORM_PROFILES = [
      'hdr': {'B/L NO.': 'BL', 'D/O NO.': 'REMARK', 'CONSIGNEE': 'CONS', 'MARKS & NUMBER': 'MARKS', 'QUANTITY': 'PKG',
              'DESCRIPTION': 'DESC', 'G.W': 'GW', 'MEASURMENT': 'MEAS', 'MEASUREMENT': 'MEAS'},
      'gap': 60, 'stop': r'^(TOTAL|REMARK|THANK)'},
+    # Top World Logistics 'AMENDMENT' (one B/L per page): MARKS & NO. / PACKAGES / DESCRIPTION OF GOODS /
+    # 'G.W.  MEAS.' one title over '3,118.240 KGS.   6.000 M3' ('M3' may wrap to the next line);
+    # 'STATUS :' + '"CFS/CFS"', 'CONSIGNEE :' under the table; container not given (2026-12-10)
+    {'name': 'TOP WORLD', 'sig': r'Top\s+World\s+Logistics',
+     'hdr': {'MARKS & NO.': 'MARKS', 'PACKAGES': 'PKG', 'DESCRIPTION OF GOODS': 'DESC'}, 'min_hdr': 3,
+     'rx': {'GW': r'([\d,]+\.\d{3})\s*KGS\.', 'MEAS': r'\d\.\d{3}\s*KGS\.\s+([\d,]+\.\d+)',
+            'CONS': r'^CONSIGNEE\s*:\s*(.+)$'},
+     'skip': r'^([\d,]+\.\d+\s*KGS.*|M3)$',
+     'stop': r'^(STATUS|CONSIGNEE|WE\s+HEREBY)'},
     # EXTRA MARITIME — 'Gross Weigh Volume' หัวเดียวคลุม 2 ค่า: '12,600.00' (ไม่มีหน่วย = G.W.) / '30.000 CBM'
     {'name': 'EXTRA MARITIME', 'sig': r'E\s*X\s*T\s*R\s*A\s+M\s*A\s*R\s*I\s*T\s*I\s*M\s*E',
      'hdr': {'MARKS & NUMBER': 'MARKS', 'NBR OF PKGS': 'PKG', 'DESCRIPTION OF GOODS': 'DESC',
@@ -1243,7 +1260,10 @@ FORM_PROFILES = [
              'MARK & NO.': 'MARKS'},
      'skip': r'^MEAS\.?$', 'stop': r'^(REMARK|THANK|YOURS)'},
     {'name': 'H & FRIENDS GTL', 'sig': r'H\s*&\s*FRIENDS\s+GTL',          # 2026-11-03 DONGJIN CONFIDENT 0153S
-     'hdr': {'MARKS': 'MARKS', 'QUANTITY': 'PKG', 'DESCRIPTION': 'DESC', 'WEIGHT': 'GW', 'CBM': 'MEAS'},
+     'hdr': {'MARKS': 'MARKS', 'QUANTITY': 'PKG', 'DESCRIPTION': 'DESC', 'WEIGHT': 'GW', 'CBM': 'MEAS',
+             # ฟอร์มรุ่นใหม่ (HAHM 2026-12-11 หน้า 6): 'Marks and Numbers' / 'Packages' / 'Description of goods' / 'CBM.'
+             'Marks and Numbers': 'MARKS', 'Packages': 'PKG', 'Description of goods': 'DESC', 'CBM.': 'MEAS',
+             'Number': 'PKG', 'or packages': 'PKG'},          # รุ่น job-01: หัว 2 ชั้น 'Number' / 'or packages'
      'stop': r'^(จ่ายเงิน|Consignee Name|Place Of Delivery|Status|Notify Party|WE HEREBY)'},
     # จำนวน+รายละเอียดอยู่คอลัมน์เดียว ('29 PALLETS' ชิดซ้าย รายละเอียดอยู่ขวา) → QTYDESC แยกเองทีละบรรทัด
     {'name': 'BILLION LOGISTICS', 'sig': r'BILLION\s+LOGISTICS',            # 2026-11-03 DONGJIN CONFIDENT 0153S
@@ -1303,6 +1323,25 @@ FORM_PROFILES = [
     # Hellmann Worldwide Logistics (โลโก้เป็นภาพ) — จดหมาย 'PLEASE AMEND CONSIGNEE NAME AND DELIVERY ORDER COVERED' ;
     # ตาราง MARK (เป็นภาพ → OCR) | NO PACKAGES | DESCRIPTION OF GOODS ; ใต้ตาราง 'G.W: … KGS.  … CBM', 'CONSIGNEE :',
     # 'CONTAINER NO :', 'STATUS : CY' (KMTC BANGKOK 2614S 2026-12-08 — ผู้ใช้ชี้ '31 PLT(S)')
+    # LPK GLOBAL TRADE 'AMENDMENT OF MANIFEST' (HAHM 2026-12-11 หน้า 16) — MARKS / NO.OF P'KGS / DESCRIPTION OF PACKAGES
+    # AND GOODS / WEIGHT AND MEAS ('3,036.000 KGS.' + '11.326 CBM'), ใต้ตาราง 'CONSIGNEE :' และ 'CONTAINER NO:'
+    # (ฟอร์ม LPK รุ่นเก่า MARKS / NO.OF PACKAGES / GROSS WEIGHT / MEASUERMENT + 'CNEE :' — job-06 หน้า 36 — อ่านด้วยตัวอ่านจดหมายเดิม)
+    {'name': 'LPK GLOBAL TRADE',
+     'sig': r'(?=[\s\S]*AMEND\s+THE\s+FOLLOWING\s+MANIFEST\s+AS\s+PER\s+FOLLOWING\s+MARKS)(?=[\s\S]*WEIGHT\s+AND\s+MEAS)',
+     'hdr': {'MARKS': 'MARKS', "NO.OF P'KGS": 'PKG', 'DESCRIPTION OF PACKAGES AND GOODS': 'DESC', 'WEIGHT AND MEAS': 'GW'},
+     'rx': {'CONS': r'^CONSIGNEE\s*:\s*(.+)$', 'CONT': r'^CONTAINER\s*NO\.?\s*:\s*(.+)$'},
+     'stop': r'^(CONSIGNEE|CONTAINER|SHIPMENT|WE\s+HEARBY)'},
+    # DIMERCO 'AMENDMENT / CONFIRMATION D-O' (HAHM 2026-12-11 หน้า 19) — ช่อง 'Consignee’s Name' ซ้าย ชื่อตัวใหญ่ขวา,
+    # ตาราง Marks & No. / Qty & Kind of Package / Description of Goods / G.W. / CBM, 'Container & Seal No.' ใต้ตาราง
+    {'name': 'DIMERCO', 'sig': r'AMENDMENT\s*/\s*CONFIRMATION\s+D-?O',
+     'hdr': {'Marks & No.': 'MARKS', 'Qty & Kind of': 'PKG', 'Package': 'PKG', 'Description of Goods': 'DESC', 'G.W.': 'GW',
+             'CBM': 'MEAS'},
+     'rx': {'CONS': r'^Consignee.?s\s+Name\s+(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$',
+            'CONT': r'^Container\s*&\s*Seal\s*No\.?\s+(.+)$'},
+     'row_tol': 7,                   # ชื่อผู้รับตัวใหญ่สูงกว่าป้าย 'Consignee’s Name' 6pt
+     # ขอบคอลัมน์ตายตัว: บรรทัดสั้นชิดซ้ายของ DESC ('I-DLE') มีจุดกลางใกล้หัว Qty มากกว่า
+     'xcuts': [(190, 'MARKS'), (258, 'PKG'), (425, 'DESC'), (485, 'GW'), (1e9, 'MEAS')],
+     'stop': r'^(Container\s*&\s*Seal|WE\s+ARE\s+HOLDING)'},
     {'name': 'HELLMANN', 'sig': r'AMEND\s+CONSIGNEE\s+NAME\s+AND\s+DELIVERY\s+ORDER[\s\S]*\bNO\s+PACKAGES\b',
      'hdr': {'MARK': 'MARKS', 'NO PACKAGES': 'PKG', 'DESCRIPTION OF GOODS': 'DESC'},
      'img_marks': True,
@@ -1385,7 +1424,7 @@ def _rows(lines, tol=4):
 
 
 def _apply_rx(pf, rec, body):
-    rows = _rows(body)
+    rows = _rows(body, pf.get('row_tol', 4))
     for k, pat in pf.get('rx', {}).items():
         v = next((m.group(1).strip() for r in rows for m in [re.search(pat, r, re.I)] if m), None)
         if not v:
@@ -1653,6 +1692,26 @@ def _assign_parts(rec, parts):
 def _profile_for(lines):
     txt = ' '.join(l['t'] for l in lines)
     return next((pf for pf in FORM_PROFILES if re.search(pf['sig'], txt, re.I)), None)
+
+
+def _attached_img_desc(e, lines, ol, p):
+    """ใบแนบ 'ATTACHED SHEET' ที่หัว DESCRIPTION เป็นข้อความ แต่รายละเอียดเป็นภาพ (ASIA FORWARDING — HAHM 2026-12-11
+       หน้า 8): ENTER พิมพ์ DESC 'AS PER ATTACHED SHEET' → ใช้ OCR ของภาพใต้หัว DESCRIPTION แทน (แถวสีส้ม ตรวจด้วยตา)"""
+    if not re.match(r'\*?\s*AS\s*PER\s*ATTACHED', e.get('desc') or '', re.I):
+        return
+    if not any(re.fullmatch(r'ATTACHED\s+SHEETS?', l['t'].strip(), re.I) for l in lines):
+        return
+    hd = next((l for l in lines if re.fullmatch(r'DESCRIPTIONS?(?:\s+OF\s+GOODS)?\s*:?', l['t'].strip(), re.I)), None)
+    if not hd:
+        return
+    body = [l for l in sorted(ol, key=lambda l: (round(l['y']), l['x'])) if l['y'] > hd['y'] + 8]
+    txt = ' '.join(re.sub(r'\s+', ' ', l['t']).strip() for l in body).strip()
+    if not txt:
+        return
+    e['attached_text'] = e.get('desc')
+    e['desc'] = txt
+    e.pop('desc_full', None)
+    IMG_OCR_PAGES.add(p)
 
 
 def _img_marks_lines(pg, lines, pf):
@@ -2048,7 +2107,8 @@ def parse_letter(lines, annots, page, allow_no_bl=False):
                     more.append(o['t'])
                 rec[key] = ' '.join([v] + more).strip()
     typed = [l['t'] for l in body if is_status_line(l['t']) and not re.match(_L_DESC, l['t'], re.I)]
-    rec['status_raw'] = clean_status(typed + [p for a in annots for p in a['lines'] if is_status_line(p)])
+    rec['status_raw'] = clean_status(typed + [p for a in annots for p in a['lines'] if is_status_line(p)
+                                              or re.fullmatch(r'(?:CY|CFS)\s*/\s*(?:CY|CFS)', p.strip(), re.I)])
     rec['combined_text'] = True           # ข้อความอิสระ — MARKS/DESC ไม่ตรงให้เป็นสีส้ม (ให้คนยืนยัน)
     for a in annots:
         rec['dg'] = rec['dg'] or be.find_dg(a['t'])
@@ -2143,6 +2203,8 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
         L.append(ls)
         A.append(an)
         k = page_kind(pg, ls)
+        if k == 'LETTER' and _garbled_text(ls):
+            k = 'SCAN'                    # ชั้นข้อความเป็นรหัสฟอนต์ ('!"#!' — ARRIVAL NOTICE ฟอนต์ Type3, HAHM 2026-12-11 หน้า 20)
         if i + 1 not in garbled and _needs_ocr(k, ls, man_bls):
             k = 'SCAN'                    # ชั้นข้อความของสแกนอ่านไม่ได้ → อ่านภาพด้วย OCR แทน (DONGJIN CONFIDENT 0154S หน้า 10)
         kinds.append(k)
@@ -2432,7 +2494,7 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
             ocr_todo.remove(p)
             scans[:] = [s for s in scans if s['page'] != p]
         for p in ocr_todo:
-            ol = OL.get(p) or ocr_page(doc[p - 1])
+            ol = _ocr_join_sl(OL.get(p) or ocr_page(doc[p - 1]))
             pool = {b: (man_bls[b] if isinstance(man_bls, dict) else {}) for b in man_bls}
             bl = _ocr_bl(ol, pool)                     # เทียบกับ MF ทุก B/L แล้วค่อยดูว่ามี ENTER จากข้อความแล้วหรือยัง
             done = bl if bl in ENT else None
@@ -2472,6 +2534,7 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                 if not done and mpg and int(mpg.group(1)) > 1:
                     done = next((b for b, r in ENT.items() if p - 1 in r['pages']), None)
                 if done:
+                    _attached_img_desc(ENT[done], L[p - 1], ol, p)
                     ENT[done]['pages'] = sorted(set(ENT[done]['pages'] + [p]))
                     st = clean_status([a['t'] for a in A[p - 1] if is_status_line(a['t'])])
                     if st and not ENT[done].get('status_raw'):
@@ -2652,6 +2715,8 @@ def _ocr_num(t):
         return w
     # ตัวเลขที่ OCR แยกด้วยช่องว่างหลังจุด/จุลภาค ('55. eoeo', '49, øee' — SWDN 2026-11-27) → ต่อกลับ
     t = re.sub(r'(\d[.,])\s+(?=[\dØøeoOD]{2,}(?![A-Za-z]))', r'\1', t)
+    # ทศนิยมที่ขึ้นต้นด้วย l / I (= 1) หลังช่องว่าง ('5,752. lee' — HAHM 2026-12-11 หน้า 5)
+    t = re.sub(r'(\d\.)\s+(?=[lI][\dØøeoOD]{1,3}\b)', r'\1', t)
     # 'UN: 3077' ที่ OCR อ่านเป็น 'IJN: 3077' (SWDN p.1 2026-12-03)
     t = re.sub(r'\bI[JIl]N(?=\s*:?\s*\d{4}\b)', 'UN', t)
     # หลักพันคั่นด้วยช่องว่าง ('17 760.eae KGS' = 17,760.000 — SWBT p.6)
@@ -2918,6 +2983,13 @@ def _ocr_cont_fix(t):
     return re.sub(r'([A-Z]{3}[UJZ])([0-9eoOØøDQIl|SsBgGZ]{7})(?![0-9A-Za-z])', fix, t)
 
 
+def _garbled_text(lines):
+    """ชั้นข้อความที่เป็นรหัสฟอนต์ ไม่ใช่ตัวอักษรจริง ('!"#!', '$  #" #!') — ตัวอักษร/ตัวเลขไม่ถึง 60% ของทั้งหน้า
+       (หน้าปกติ ~90%; หน้า 20 ของ HAHM 46%)"""
+    t = ''.join(''.join(l['t'].split()) for l in lines)
+    return len(t) >= 40 and sum(ch.isalnum() for ch in t) < 0.6 * len(t)
+
+
 def _needs_ocr(kind, lines, man_bls):
     """ฟอร์มพิมพ์ของ Heung-A (ARRIVAL NOTICE / RIDER) ที่ชั้นข้อความเป็น OCR คุณภาพต่ำของเครื่องสแกน:
        ไม่มีเลข B/L ของ MF ตรงตัวเลย แต่มีเลขที่ใกล้ B/L ใน MF ตัวเดียว ('HASLKO000LOO00L0') → อ่านหน้านี้ด้วย OCR ใหม่
@@ -2946,6 +3018,20 @@ def _fix_garbled_bl(lines, man_bls):
     return fixed
 
 
+def _ocr_join_sl(ol):
+    """'SHIPPER '' + 'S LOAD, COUNT & WEIGHT' ที่ OCR ตัดเป็นสองชิ้น (สแกน ARRIVAL NOTICE — HAHM 2026-12-11 หน้า 5)
+       → ชิ้นขวาเป็น "SHIPPER'S LOAD, …" ให้ตัวอ่าน BLFORM จับแนวฟอร์มได้"""
+    if any("SHIPPER'S LOAD" in l['t'].upper() for l in ol):
+        return ol
+    out = [dict(l) for l in ol]
+    for l in out:
+        if re.match(r"^'?S\s+LOAD\b", l['t'], re.I) and any(
+                re.search(r"SHIPPER\s*'?$", o['t'], re.I) and abs(o['y'] - l['y']) < 6 and 0 <= l['x'] - o['x1'] < 30
+                for o in out):
+            l['t'] = "SHIPPER'" + l['t'].lstrip("'")
+    return out
+
+
 def _ocr_blform_lines(ol, bl):
     """บรรทัด OCR ของ ARRIVAL NOTICE → รูปแบบที่ parse_blform อ่านได้: แก้เลข 0 มีขีด, เลข B/L = B/L ใน MF ที่จับคู่แล้ว,
        ป้ายช่องที่ OCR อ่านเพี้ยน ('Cons i onee', 'btlfy Party'), แยก 'PACKAGESi SHIPPER'S LOAD' ที่ติดกันเป็นสองชิ้น"""
@@ -2956,6 +3042,12 @@ def _ocr_blform_lines(ol, bl):
         if p and abs(p['y'] - l['y']) < 2 and 0 <= l['x'] - p['x1'] < 12 and re.match(r'[A-Za-z(]', l['t']):
             # (ไม่รวมชิ้นที่ขึ้นต้นด้วยตัวเลข: '15,333.000 KGS' กับ '42.5000 CBM' เป็นคนละคอลัมน์)
             merged[-1] = dict(p, x1=l['x1'], t=p['t'] + ' ' + l['t'])
+            continue
+        # ชิ้นขวาที่อยู่สูงกว่าชิ้นซ้าย 2pt จึงเรียงมาก่อน ('LTD.' y133 + 'ABC KNITS (THAILAND) CO.,' y135 — HAHM หน้า 5)
+        q = next((o for o in merged[-3:] if 0 < l['y'] - o['y'] < 3 and 0 <= o['x'] - l['x1'] < 12
+                  and re.match(r'[A-Za-z(]', o['t']) and re.search(r'[.,]$', l['t'])), None)
+        if q:
+            q.update(x=l['x'], y=l['y'], t=l['t'] + ' ' + q['t'])
         else:
             merged.append(dict(l))
     out = []
@@ -2963,6 +3055,26 @@ def _ocr_blform_lines(ol, bl):
         t = _ocr_num(l['t']).replace('Ø', '0').replace('ø', '0')     # 'R4ØH SKRU0000000'
         t = re.sub(r'(?<=[A-Z]{4})[a-z]\b', '', t)                     # 'PACKAGESi' → 'PACKAGES'
         t = _ocr_cont_fix(t)
+        # 'KGS' ของน้ำหนักติดหน้าเลข CBM ('KGSX25.e000 CBM' — HAHM 2026-12-11 หน้า 5) → ตัด KGS ไปต่อท้ายเลขน้ำหนัก
+        mkg = re.match(r'^KGS\s*[Xx×:;]?\s*(?=[\dØøeoO][\dØøeoO,]*\.[\dØøeoO]+\s*CBM)', t)
+        if mkg:
+            t = _ocr_num(t[mkg.end():]).replace('Ø', '0').replace('ø', '0')
+            w = next((o for o in reversed(out) if abs(o['y'] - l['y']) < 5 and re.fullmatch(r'[\d,]+\.\d+', o['t'])), None)
+            if w:
+                w['t'] += ' KGS'
+            else:
+                l = dict(l, kgs_next=True)
+        if re.fullmatch(r'[\d,]+\.\d+', t) and any(o.get('kgs_next') and abs(o['y'] - l['y']) < 5 for o in out):
+            t += ' KGS'
+        # เลข 0 ที่ OCR อ่านเป็น e/ø ระหว่างขีด/ตัวเลขกับตัวเลข ('ABCD-A123456-e33' — HAHM หน้า 5)
+        t = re.sub(r'(?<=[-\d])[eøØ](?=\d)', '0', t)
+        # เลข 1 เดี่ยวหน้าขีดที่ OCR อ่านเป็น I ('BANGKOK 1-UP' → 'I-UP' — HAHM หน้า 20)
+        t = re.sub(r'(?<![A-Za-z0-9])I(?=-UP\b)', '1', t)
+        # ขีดปากกาที่ลูกค้าติ๊กท้ายบรรทัด ('LTD. '/'', '(8 PKG) /')
+        t = re.sub(r"\s+'/'?\s*$|\s+/'\s*$", '', t)
+        # ขนาด×จำนวนตู้ใต้จำนวนหีบห่อ ("20'X2" ที่ OCR อ่านเป็น '20 •x2' — HAHM หน้า 20) ไม่ใช่ MARKS
+        if re.fullmatch(r"\d{2}\s*\W?\s*[Xx×]\s*\d{1,2}", t.strip()):
+            continue
         # เส้นแบ่งคอลัมน์ของฟอร์มที่ OCR อ่านเป็น ':' ท้าย/หน้าชิ้น ('24,016.000 KGS :', SWDN 2026-11-27)
         t = re.sub(r'^[:;|]\s+|\s+[:;|]$', '', t)
         if re.fullmatch(r'(?:COUNT\s*)?&\s*WEIGHT', t.strip(), re.I):   # ท้าย "SHIPPER'S LOAD, COUNT & WEIGHT" ที่ OCR ตัดแยก
@@ -2990,7 +3102,9 @@ def _ocr_blform_lines(ol, bl):
                 xs = l['x'] + (l['x1'] - l['x']) * i / len(l['t'])
                 left = l['t'][:i].strip()
                 # ขนาด×จำนวนตู้หน้า SAID TO CONTAIN ('40 'HQXI :', '2eix1') ไม่ใช่ MARKS
-                if not (key == 'SAID TO CONTAIN' and re.fullmatch(r"[\w' ]{2,9}X[\dIl1]\s*:?", left, re.I)):
+                # ("20'X2" ที่ OCR อ่านเป็น '20 •x2' — HAHM 2026-12-11 หน้า 20)
+                if not (key == 'SAID TO CONTAIN' and re.fullmatch(r"[\w' ]{2,9}X[\dIl1]\s*:?|\d{2}\s*\W{0,2}\s*X\s*[\dIl1]\s*:?",
+                                                                  left, re.I)):
                     out.append(dict(l, x1=xs - 2, t=left))
                 l = dict(l, x=xs, t=l['t'][i:])
         out.append(l)
