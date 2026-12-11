@@ -1339,7 +1339,7 @@ FORM_PROFILES = [
      'rx': {'CONS': r'^Consignee.?s\s+Name\s+(.+)$', 'STATUS': r'^STATUS\s*:\s*(.+)$',
             'CONT': r'^Container\s*&\s*Seal\s*No\.?\s+(.+)$'},
      'row_tol': 7,                   # ชื่อผู้รับตัวใหญ่สูงกว่าป้าย 'Consignee’s Name' 6pt
-     # ขอบคอลัมน์ตายตัว: บรรทัดสั้นชิดซ้ายของ DESC ('I-DLE') มีจุดกลางใกล้หัว Qty มากกว่า
+     # ขอบคอลัมน์ตายตัว: บรรทัดสั้นชิดซ้ายของ DESC ('A-BC') มีจุดกลางใกล้หัว Qty มากกว่า
      'xcuts': [(190, 'MARKS'), (258, 'PKG'), (425, 'DESC'), (485, 'GW'), (1e9, 'MEAS')],
      'stop': r'^(Container\s*&\s*Seal|WE\s+ARE\s+HOLDING)'},
     {'name': 'HELLMANN', 'sig': r'AMEND\s+CONSIGNEE\s+NAME\s+AND\s+DELIVERY\s+ORDER[\s\S]*\bNO\s+PACKAGES\b',
@@ -2973,14 +2973,14 @@ _OCR_CONT_ALT = {'S': '56', 's': '56', 'B': '86', 'g': '96', 'G': '60', 'Z': '27
 def _ocr_cont_fix(t):
     """เลขตู้จาก OCR ที่เลข 0 มีขีดถูกอ่านเป็น e/ø ('JPHU25eø588' → 'JPHU0000000')"""
     def fix(m):
-        d = m.group(2).translate(_OCR_DIGIT)
+        d = m.group(2).replace('@', '0').translate(_OCR_DIGIT)   # Tesseract บนเว็บอ่าน 0 เป็น @ ('ABCU@123456' — HAHM หน้า 20)
         alts = [_OCR_CONT_ALT.get(ch, ch) for ch in d]
         if all(len(a) == 1 for a in alts):
             return m.group(1) + d
         import itertools
         ok = [m.group(1) + ''.join(c) for c in itertools.product(*alts) if _iso6346_ok(m.group(1) + ''.join(c))]
         return ok[0] if len(ok) == 1 else m.group(0)
-    return re.sub(r'([A-Z]{3}[UJZ])([0-9eoOØøDQIl|SsBgGZ]{7})(?![0-9A-Za-z])', fix, t)
+    return re.sub(r'([A-Z]{3}[UJZ])([0-9eoOØøDQIl|SsBgGZ@]{7})(?![0-9A-Za-z])', fix, t)
 
 
 def _garbled_text(lines):
