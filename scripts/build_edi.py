@@ -69,6 +69,11 @@ DG_RE      = re.compile(r'\bCLASS\s*:?\s*[0-9]|(?:\b|(?<=\d))UN\s*[-: ]?\s*\d{4}
 def find_dg(*txts):
     for t in txts:
         if t and DG_RE.search(t):
+            # [bundle-enter-check] 'UN NO/CLASS:1993/3' = UN 1993 CLASS 3 (WIDE LOGISTICS, SWVG 2026-12-17 หน้า 18)
+            # — เดิมอ่าน CLASS เป็น '1' (ตัวแรกของ 1993) และหาเลข UN ไม่เจอ
+            uc = re.search(r'UN\s*NO\.?\s*/\s*CLASS\s*:?\s*(\d{4})\s*/\s*([0-9](?:\.[0-9])?)', t, re.I)
+            if uc:
+                return f'CLASS {uc.group(2)} UN {uc.group(1)}'
             cl = re.search(r'CLASS\s*:?\s*([0-9](?:\.[0-9])?)', t, re.I) \
                 or re.search(r'\bCL\.?\s?([0-9](?:\.[0-9])?)\b', t, re.I)   # [bundle-enter-check] CL9 = CLASS 9 (2026-11-27)
             # [bundle-enter-check] 'UN NO. 3082' / 'UN NO.: 2922' = เลข UN (ผู้ใช้ยืนยัน 2026-12-04 KMBK หน้า 34)
@@ -1731,7 +1736,11 @@ def parse_enter_layout_j(doc, bl_re, ent_annot):
         mmax = min(_LJ_MARKS_MAX, hx.get('NO PACKAGES', 1e9) - 5)
         pmax = min(_LJ_PKG_MAX, hx.get('DESCRIPTION OF GOODS', 1e9) - 5)
         marks = ' '.join(t.strip() for y, x, t in body if x < mmax)
-        qty_line = next((t.strip() for y, x, t in body if mmax <= x < pmax), '')
+        # [bundle-enter-check] จำนวนกับชนิดหีบห่อเป็น 2 ข้อความที่ y ต่างกันเล็กน้อย ('CARTONS' y346.5 มาก่อน '3' y347.2
+        # — SWVG 2026-12-17 หน้า 12, 38 ได้แค่ 'CARTONS') → รวมทุกข้อความในคอลัมน์ที่อยู่แถวเดียวกัน เรียงซ้าย→ขวา
+        _q0 = next(((y, x, t) for y, x, t in body if mmax <= x < pmax), None)
+        qty_line = ' '.join(t.strip() for y, x, t in sorted((it for it in body if mmax <= it[1] < pmax
+                                                              and abs(it[0] - _q0[0]) < 3), key=lambda it: it[1])) if _q0 else ''
         desc = ' '.join(t.strip() for y, x, t in body if x >= pmax)
         wrow = sorted((x, t) for y, x, t in items if abs(y - w_row[0]) < 4)
         kgs_x = next((x for x, t in wrow if t.strip().upper().startswith('KGS')), 1e9)
