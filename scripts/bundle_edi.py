@@ -3646,7 +3646,8 @@ def _subseq_extra(m_txt, e_txt):
 
 
 # ข้อความ DG ใน DESC (ตรวจในช่อง DG แล้ว) — 'UN 3077' 'UN NO: 2265' 'UN NO.: 2922' 'CLASS: 3' 'CLASS:8+6.1' 'CL9' '9/3082'
-_DG_TOK = (r"(?:\b|(?<=\d))UN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS\s*:?\s*\d(?:\.\d)?(?:\s*\+\s*\d(?:\.\d)?)*"
+# CLASS+ : DG ที่สะกดผิด (CLASSS) ก็ตัดออกจาก DESC — เตือนในช่อง DG แทน (SWVG 2026-12-17)
+_DG_TOK = (r"(?:\b|(?<=\d))UN\s*(?:NO\.?)?\s*[-:.]?\s*\d{4}\b|\bCLASS+\s*:?\s*\d(?:\.\d)?(?:\s*\+\s*\d(?:\.\d)?)*"
            r"|\bCL\.?\s?\d(?:\.\d)?\b|\b\d(?:\.\d)?\s*/\s*\d{4}\b")
 # ประโยค transit ท้าย DESC ('IN TRANSIT SHIPMENT FROM … TO MYANMAR …') — ตรวจในช่อง TRANSIT แล้ว
 _TR_TOK = r"\b(?:CARGO\s+)?(?:IN\s*-?\s*TRANSIT|TRANS-?S?HIPMENT|CARGO\s+TRANSIT\s+TO)\b.*$"   # 'CARGO TRANSIT TO MYANMAR …' CHBA
