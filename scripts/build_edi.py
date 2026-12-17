@@ -3012,8 +3012,14 @@ def build_report(MAN, ENT, vessel, man_declared, ent_declared, outpath):
         # [bundle-enter-check] ผู้ใช้ 2026-11-27: "ช่องที่ตรงกันอื่น ๆ ให้ใส่ - ด้วย" — คู่ ENTER/MANIFEST ที่ตรงกัน
         # (CNEE, CNTR, TOTAL PKG, PKG., G.W., MEAS., MARKS, DESC.) แสดง '-' ทั้ง 2 ช่อง ; ไม่ตรง = ค่าจริง + แดง/ส้ม.
         # แถวที่อ่านด้วย OCR คงค่าไว้ (ต้องตรวจด้วยตา)
-        if MF_ORDER and not e.get('ocr'):
-            for a_, b_ in ((3, 4), (5, 6), (9, 11), (10, 12), (13, 14), (15, 16), (17, 18), (19, 20)):
+        # [bundle-enter-check] ผู้ใช้ 2026-12-17 (SWVG WIDE LOGISTICS): ช่องที่อ่านจากข้อความจริงของหน้า (ไม่ใช่ OCR ของภาพ)
+        # เช่น 'CONSIGNEE : …' ใต้ภาพตาราง ตรงกัน = '-' เหมือนแถวปกติ ; ช่องที่มาจากภาพยังคงค่าไว้ให้ตรวจด้วยตา
+        _pairs = ((3, 4), (5, 6), (9, 11), (10, 12), (13, 14), (15, 16), (17, 18), (19, 20))
+        if MF_ORDER and e.get('ocr') and e.get('text_fields'):
+            _fc = {'cons': (3, 4), 'cont': (5, 6)}
+            _pairs = tuple(_fc[f] for f in e['text_fields'] if f in _fc)
+        if MF_ORDER and (not e.get('ocr') or e.get('text_fields')):
+            for a_, b_ in _pairs:
                 if cs.get(a_) == 'ok' and cs.get(b_) == 'ok' and row[a_ - 1] not in (None, '') \
                         and row[b_ - 1] not in (None, ''):
                     row[a_ - 1] = row[b_ - 1] = '-'

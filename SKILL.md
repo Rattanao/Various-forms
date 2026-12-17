@@ -562,6 +562,9 @@ lines that start left of the FreeText box. Forwarder test: every forwarder 0 dif
   `ไม่มีใน MF ฉบับนี้ (ต้องเป็น …)` — check them in the system — instead of red mismatches.
 - `ตู้ลาก` = ลากตู้ (= CY). `TEMP: 6 DEGREE C` = 6°C. DSV internal `SHIPMENT NO: … COST CENTER : …` is not
   part of the description.
+- OCR rows keep their values (check by eye), **except** on a letter with a pasted picture (WIDE LOGISTICS): the
+  CONSIGNEE / CONTAINER NO. read from the letter's real text (not the picture) show `-` when they match (user
+  2026-12-17, SWVG: "ส่วนในที่คุณมองเห็นก็ควรใส่เครื่องหมาย -"). Fields from the picture keep their values.
 - Note column starts with `[ENTER หน้า n]` for every B/L (the PDF page(s) the values came from).
 - The bundle has no single grand total; the TOTAL row compares the reported B/Ls only.
 - TOTAL row (user 2026-12-01): the CONTAINER cells show the count only (`46 ตู้`), with no container list. The note

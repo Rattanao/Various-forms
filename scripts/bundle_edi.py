@@ -2721,6 +2721,11 @@ def parse_enter_bundle(path, bl_re, man_bls=()):
                     apply_profile(rec, ls, an)
                 if p in IMG_OCR_PAGES and len(recs) == 1:
                     _img_letter_boxes(doc[p - 1], ls, rec)
+                    # ผู้รับ / เลขตู้ ที่อ่านจากข้อความจริงของจดหมาย (ไม่ใช่ในภาพ) → ตรงกันแสดง '-' (ผู้ใช้ 2026-12-17)
+                    _txt = [l for l in ls if not l.get('img_ocr')]
+                    _nz = lambda v: re.sub(r'[^A-Z0-9]', '', str(v or '').upper())
+                    rec['text_fields'] = [f for f in ('cons', 'cont') if rec.get(f) and any(
+                        _nz(rec[f].split(';')[0]) in _nz(l['t']) for l in _txt)]
                     if not rec.get('dg'):
                         # DG ในภาพ ('ABC - DANGEROUS GOODS UN NO/CLASS:1234/3' — SWVG หน้า 18) — เดิม ENTER ไม่มี DG
                         rec['dg'] = be.find_dg(rec.get('desc_boxed') or rec.get('desc') or '')
