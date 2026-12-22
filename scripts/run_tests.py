@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 import openpyxl
 
@@ -33,6 +34,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--tests', default=DEFAULT_TESTS)
     ap.add_argument('--base', default='', help='สคริปต์รุ่นก่อน (bundle_edi.py) ที่จะเทียบ')
+    ap.add_argument('--workers', type=int, default=4, help='จำนวนงานที่รันพร้อมกัน')
     a = ap.parse_args()
     new = os.path.join(HERE, 'bundle_edi.py')
     jobs = sorted(d for d in os.listdir(a.tests) if os.path.isdir(os.path.join(a.tests, d, 'input')))
@@ -40,9 +42,15 @@ def main():
         sys.exit(f'!! ไม่พบงานทดสอบใน {a.tests} (ต้องเป็น <งาน>/input/)')
     out = tempfile.mkdtemp(prefix='bundle-tests-')
     total_diff = 0
-    for j in jobs:
+
+    def both(j):                         # งานเดียวกันรันใหม่ → เก่า ต่อกัน ; คนละงานรันพร้อมกันได้
         job = os.path.join(a.tests, j)
-        p_new, s_new, err = run(new, job, out, f'{j}-new.xlsx')
+        r_new = run(new, job, out, f'{j}-new.xlsx')
+        return r_new, run(a.base, job, out, f'{j}-old.xlsx') if a.base and not r_new[2] else None
+
+    pool = ThreadPoolExecutor(max(1, a.workers))
+    for j, (r_new, r_old) in zip(jobs, pool.map(both, jobs)):
+        p_new, s_new, err = r_new
         print(f'== {j}')
         for l in s_new:
             print('  ', l)
@@ -51,7 +59,7 @@ def main():
             total_diff += 1
             continue
         if a.base:
-            p_old, _, err_old = run(a.base, job, out, f'{j}-old.xlsx')
+            p_old, _, err_old = r_old
             if err_old:
                 print('   !! base ERROR:', err_old)
                 continue
