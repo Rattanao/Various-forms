@@ -4013,7 +4013,13 @@ def apply_bundle_rules(MAN, ENT):
         # ช่องตัวเลขนอกกรอบแดง (ลูกค้าตีกรอบช่องอื่นในแถวเดียวกัน) = ไม่ได้แจ้ง → ใช้ค่า MF (ไม่ตรวจ) บอกค่าเดิมในหมายเหตุ
         _mfv = {'pkgs': lambda: be.pkgnum(m.get('pkg_hdr')), 'gw': lambda: be.num(m.get('gw')),
                 'meas': lambda: be.num(m.get('meas'))}
-        for k in e.pop('skip_fields', None) or []:
+        # ผู้ใช้ 2026-12-24: ไม่ได้ตีกรอบทั้ง G.W. และ MEAS. = เอาทั้งสองช่องตามหน้า B/L เสมอ → ตรวจกับ MF ทั้งคู่ ;
+        # G.W. ต้องมีแน่ → ตรวจทุกครั้งแม้อยู่นอกกรอบ (กฎ MEAS. = 0.000 เหลือเฉพาะเมื่อตีกรอบ G.W. แต่เว้น MEAS.)
+        _skip = e.pop('skip_fields', None) or []
+        if 'gw' in _skip:
+            e['per_bl_num'] = [k for k in ('gw', 'meas') if k in _skip]
+            _skip = [k for k in _skip if k not in ('gw', 'meas')]
+        for k in _skip:
             v = _mfv[k]()
             if k == 'meas':
                 # ผู้ใช้ 2026-11-27 (SWDN 1002364): MEAS. นอกกรอบ = ลูกค้าไม่แจ้ง MEAS. → MF ต้องเป็น 0.000 ;
@@ -4230,6 +4236,8 @@ def annotate_report(outpath, MAN, ENT, info):
             if ENT[bl].get('struck'):
                 prefix += f"ลูกค้าขีดฆ่า: {ENT[bl]['struck']} (ไม่นำมาตรวจ) ; "
             _lb = {'pkgs': 'TOTAL PKG', 'gw': 'G.W.', 'meas': 'MEAS.'}
+            if ENT[bl].get('per_bl_num'):
+                prefix += f"{' / '.join(_lb[k] for k in ENT[bl]['per_bl_num'])} ไม่ได้ตีกรอบ = ใช้ตามหน้า B/L (ตรวจกับ MF) ; "
             for k, v in (ENT[bl].get('unboxed') or {}).items():
                 if k == 'meas':
                     prefix += (f"MEAS. ไม่อยู่ในกรอบแดงของลูกค้า = ไม่ได้แจ้ง → MF ต้องเป็น 0.000 "

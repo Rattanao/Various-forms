@@ -84,8 +84,8 @@ skill is the single home for all of them.
   what the customer declared" — `mark_rects()` = `red_boxes()` + Highlight / Underline / Squiggly / Ink annots +
   strong-colour fills / thin colour lines printed in the page; it replaces `red_boxes()` for BLFORM pages. A mark over
   part of a line counts (number cells: overlap; text: word by word). When anything in the cargo area is marked:
-  MARKS / DESC = the marked text (must equal MF); TOTAL PKG / G.W. not marked = not checked; MEAS. not marked = MF must
-  be 0.000; **MARKS not marked = not declared → MF must have no MARKS** (cell `(ลูกค้าไม่ได้แจ้ง MARKS)`, red) —
+  MARKS / DESC = the marked text (must equal MF); TOTAL PKG not marked = not checked; G.W. always checked; MEAS. not marked = MF must
+  be 0.000 only when G.W. is marked (both unmarked = both per B/L page, 2026-12-24); **MARKS not marked = not declared → MF must have no MARKS** (cell `(ลูกค้าไม่ได้แจ้ง MARKS)`, red) —
   except when the B/L page's MARKS is `AS PER ATTACHED RIDER/SHEET` (marks are on the rider). MARKS takes every marked
   line (not only the box over its first line). Container-count lines `20'X1/40'HQX1` are not MARKS.
   **Priority (user, 2026-11-27): (1) markings first** — if the cargo area has a red box / highlight / underline / pen
@@ -104,10 +104,14 @@ skill is the single home for all of them.
   Regression: 8 B/Ls in job-01…07 now warn DESC, each a real difference (MF lists more products / text than the
   box: a second product, a grade / model suffix, quantity and packing lines);
   other changes are notes only (newly found partial boxes that match).
+  **G.W. and MEAS. both outside the box (user, 2026-12-24, overrides the rule below for this case):** the customer wants
+  both **as printed on the B/L page, always** → both are compared with MF (note `G.W. / MEAS. ไม่ได้ตีกรอบ = ใช้ตามหน้า
+  B/L (ตรวจกับ MF)`). G.W. must always be there, so it is checked even when unmarked. MEAS. = 0.000 is expected only
+  when G.W. **is** marked and MEAS. is not. TOTAL PKG not marked = still not checked.
   **MEAS. outside the box (2026-11-27, SWDN 1002364 "enter ไม่ได้ตีกรอบ แต่ M/F เป็น 60.000 MTQ มันผิดต้องแจ้งเตือน"):**
   the customer did not declare MEAS., so the MF must be **0.000** — ENTER MEAS. is set to 0 and compared: MF 0.000 =
   `-`, MF 60.000 = red; note `MEAS. ไม่อยู่ในกรอบแดงของลูกค้า = ไม่ได้แจ้ง → MF ต้องเป็น 0.000 (ENTER พิมพ์ 60.000)`.
-  TOTAL PKG / G.W. outside the box are still not checked (MF value used). Regression: only SWDN 1002364 (MF 60) and
+  TOTAL PKG outside the box is still not checked (MF value used). Regression: only SWDN 1002364 (MF 60) and
   1002539 (MF 40) turned red; every other unboxed MEAS. in job-01…07 has MF 0.000.
   `red_boxes()` now also finds red boxes drawn as plain red lines in the page (`get_drawings`, no fill,
   > 25×10 pt), not only Square annotations. Regression: 50 B/Ls in job-01…07 changed, all by this rule (mostly

@@ -9,6 +9,7 @@
   let py = null;          // Pyodide
   let reportBytes = null;
   let table = null;       // {head, rows:[[{v,s,bad}]], vessel}
+  let noteOpen = new Set();   // แถวที่เปิดช่องหมายเหตุอยู่ (ค่าเริ่มต้น = พับทุกแถว)
 
   // ---------- ไฟล์ ----------
   const kindOf = (f) => {
@@ -245,17 +246,32 @@ _m.save('/work/input/ENTER.pdf')
       (crit ? `<span class="chip bad">⚠⚠ ไม่มีใน MANIFEST ${crit}</span>` : '') +
       (skipped ? `<span class="chip warn">B/L ใน MF ที่ไม่มีใน ENTER ${skipped} (ไม่ลงผล)</span>` : '') +
       (total && total[0].s === 'grn' ? '<span class="chip ok">ยอดรวมตรงกัน</span>' : '<span class="chip bad">⚠ ยอดรวมไม่ตรง</span>');
-    const NUM = /^(TOTAL PKG|G\.W\.|MEAS\.)/, WIDE = /MARKS|DESC|หมายเหตุ|สรุปผล|CNEE|CNTRS/;
-    $('thead').innerHTML = '<tr>' + table.head.map((h, i) => `<th class="${i < 2 ? 's' + i : ''}">${esc(h)}</th>`).join('') + '</tr>';
+    const NUM = /^(TOTAL PKG|G\.W\.|MEAS\.)/, WIDE = /MARKS|DESC|สรุปผล|CNEE|CNTRS/;
+    table.noteCol = table.head.findIndex((h) => /หมายเหตุ/.test(h));
+    noteOpen = new Set();
+    $('thead').innerHTML = '<tr>' + table.head.map((h, i) => `<th class="${i < 2 ? 's' + i : ''}">${esc(h)}${i === table.noteCol ? ' <button type="button" id="noteAll" class="nbtn"></button>' : ''}</th>`).join('') + '</tr>';
+    $('noteAll') && ($('noteAll').onclick = () => {
+      const all = table.rows.filter((c) => !isTotal(c));
+      noteOpen = noteOpen.size ? new Set() : new Set(all);
+      drawRows();
+    });
     table._cls = table.head.map((h, j) => [NUM.test(h) ? 'r' : '', WIDE.test(h) ? 'wide' : '', j < 2 ? 's' + j : ''].join(' '));
     drawRows();
     $('result').classList.remove('hidden');
     $('result').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  // ช่องหมายเหตุ: พับไว้ก่อน กดเพื่อเปิด / พับ (แถวยอดรวมแสดงตลอด)
+  function noteCell(cells, c) {
+    const i = table.rows.indexOf(cells);
+    return `<details class="nt" data-i="${i}"${noteOpen.has(cells) ? ' open' : ''}><summary></summary><div>${esc(c.v)}</div></details>`;
+  }
+  function noteBtn() {
+    if ($('noteAll')) $('noteAll').textContent = noteOpen.size ? 'พับทั้งหมด' : 'เปิดทั้งหมด';
+  }
   function tr(cells, cls) {
     return `<tr class="${cls || ''}">` + cells.map((c, j) =>
-      `<td class="${[c.s, c.bad ? 'bad' : '', c.note ? 'note' : '', table._cls[j]].join(' ').trim()}">${esc(c.v)}</td>`).join('') + '</tr>';
+      `<td class="${[c.s, c.bad ? 'bad' : '', c.note ? 'note' : '', table._cls[j]].join(' ').trim()}">${j === table.noteCol && !cls && c.v ? noteCell(cells, c) : esc(c.v)}</td>`).join('') + '</tr>';
   }
   function drawRows() {
     const q = $('search').value.trim().toLowerCase(), only = $('onlyBad').checked;
@@ -263,6 +279,7 @@ _m.save('/work/input/ENTER.pdf')
     const total = table.rows.find(isTotal);
     const shown = rows.filter((c) => (!only || c[0].s !== 'grn') && (!q || c.map((x) => x.v).join(' ').toLowerCase().includes(q)));
     $('tbody').innerHTML = shown.map((c) => tr(c)).join('') + (total ? tr(total, 'total') : '');
+    noteBtn();
   }
 
   function download() {
@@ -288,6 +305,12 @@ _m.save('/work/input/ENTER.pdf')
   $('search').oninput = () => table && drawRows();
   $('onlyBad').onchange = () => table && drawRows();
   $('download').onclick = download;
+  $('tbody').addEventListener('toggle', (e) => {
+    if (!table || !e.target.matches('details.nt')) return;
+    const row = table.rows[+e.target.dataset.i];
+    if (e.target.open) noteOpen.add(row); else noteOpen.delete(row);
+    noteBtn();
+  }, true);
 
   // ใช้ทดสอบอัตโนมัติ: window.CheckVarious.run(mfFile, enterFile)
   window.CheckVarious = {
