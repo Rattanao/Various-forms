@@ -366,6 +366,8 @@ def canon_pkg(s):
               'ROLL', 'BAG', 'BALE', 'CRATE', 'UNIT', 'PIECE', 'SKID', 'BUNDLE', 'PAIL', 'TRAY', 'TANK', 'IBC'):
         if w in u:
             return w   # WOODEN CASE ≠ CASE — ผู้ใช้ยืนยัน 2026-11-06 (933329J: ENTER 2 WOODEN CASES / M/F CASE)
+    if re.search(r'\bCANS?\b', u):       # '100 CA (CAN, RECTANGULAR(s))' = 'TIN CANS' (เดิมได้ 'S') — SWIC 2026-12-24
+        return 'CAN'
     m = re.match(r'^\s*[\d,]*\s*([A-Z]{2,3})\b', u)
     if m and m.group(1) in PKG_KIND:
         return PKG_KIND[m.group(1)]
@@ -1730,7 +1732,8 @@ def parse_enter_layout_j(doc, bl_re, ent_annot):
             continue
 
         def val(label):
-            ly = next((y for y, x, t in items if x < 80 and re.match(rf'^{label}\s*:?$', t, re.I)), None)
+            # x < 100: ป้าย CONSIGNEE เยื้องขวา (x 83) — SWIC 2026-12-24
+            ly = next((y for y, x, t in items if x < 100 and re.match(rf'^{label}\s*:?$', t, re.I)), None)
             if ly is None:
                 return ''
             v = ' '.join(t for y, x, t in items if abs(y - ly) < 4 and x >= 130 and t != ':')
