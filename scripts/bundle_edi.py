@@ -17,6 +17,7 @@ manifest-enter-edi-check อ่านได้อยู่แล้วจะส�
 import argparse
 import glob
 import importlib.util
+import io
 import os
 import re
 import sys
@@ -4265,6 +4266,18 @@ def annotate_report(outpath, MAN, ENT, info):
                 s.value = f"⚠ ENTER เป็นภาพสแกน — ตรวจด้วยตา" if bl in by_cont else s.value
         if prefix:
             note.value = prefix + (note.value or '')
+    # ผู้ใช้ 2026-12-24: แถว OCR — สรุปผลเหลือแค่ 'อ่านด้วย OCR/ตรวจด้วยตา' รายละเอียดย้ายไปต้นหมายเหตุ
+    # (ยกเว้น B/L ที่ไม่มีใน MANIFEST = วิกฤต คงข้อความเต็ม)
+    for r in range(1, ws.max_row + 1):
+        s = ws.cell(r, c_sum)
+        v = str(s.value or '')
+        if 'อ่านด้วย OCR — ตรวจด้วยตา' not in v or 'ไม่มีใน MANIFEST' in v:
+            continue
+        rest = ' ; '.join(t for t in v.split(' ; ') if 'อ่านด้วย OCR — ตรวจด้วยตา' not in t)
+        s.value = '⚠ อ่านด้วย OCR/ตรวจด้วยตา'
+        if rest:
+            nt = ws.cell(r, c_note)
+            nt.value = f"สรุป: {rest} ; {nt.value or ''}"
     # ข้อความที่ขึ้นต้นด้วย '=' (ลูกค้าพิมพ์ 'STATUS ===> ลากตู้') openpyxl เขียนเป็นสูตร → Excel เปิดแล้วต้อง Repair
     # และลบค่าทิ้ง — บังคับเป็นข้อความ (รายงานนี้ไม่มีสูตรจริง)
     for wsx in wb.worksheets:
@@ -4288,6 +4301,26 @@ def _find_one(patterns, folder):
 # เป็นก้อน: แถวจำนวน (B = จำนวน, C = หน่วย, D = น้ำหนัก, E = KGS) / แถว CBM / MARKS (คอลัมน์ A) + DESC (คอลัมน์ B–C)
 # แล้วปิดก้อนด้วย CONSIGNEE : / CONT.NO.: / B/L NO.: — ค่าจาก Excel ตรงตัว ใช้แทนค่าที่ OCR จากหน้าสแกนของชุดเดียวกัน
 _XL_LBL = re.compile(r'^\s*(CONSIGNEE|CONT(?:AINER)?\.?\s*NO|B\s*/\s*L\s*NO)\.?\s*:?', re.I)
+
+
+def is_edi_report(path):
+    """ไฟล์ Excel ที่เป็นรายงานผลตรวจ (EDI.xlsx ที่โปรแกรมนี้สร้าง) — ไม่ใช่ MANIFEST"""
+    if not path.lower().endswith(('.xls', '.xlsx')):
+        return False
+    try:
+        import openpyxl
+        with open(path, 'rb') as f:
+            b = f.read()
+        if b[:4] != b'PK\x03\x04':
+            return False
+        ws = openpyxl.load_workbook(io.BytesIO(b), read_only=True).worksheets[0]
+        for row in ws.iter_rows(min_row=1, max_row=6, values_only=True):
+            t = [str(v or '') for v in row]
+            if any('สรุปผล' in v for v in t) and any('B/L' in v for v in t):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def is_xlsx_attached(path):
@@ -4387,10 +4420,16 @@ def main(argv=None):
     # (เว็บส่งทุกไฟล์ .xls/.xlsx มาเป็น --manifest — แยก ENTER Excel ออกจากรายการนั้นด้วย)
     xl_ents = [p for p in dict.fromkeys(mfs + sorted(glob.glob(os.path.join(indir, '*.xlsx')))) if is_xlsx_attached(p)]
     mfs = [p for p in mfs if p not in xl_ents]
+    reps = [p for p in mfs if is_edi_report(p)]  # รายงานผลตรวจที่ใส่ปนมา → ไม่ใช้เป็น MF
+    mfs = [p for p in mfs if p not in reps]
+    for p in reps:
+        print(f'ไม่ใช้ไฟล์ {os.path.basename(p)} — เป็นรายงานผลตรวจ EDI ไม่ใช่ MANIFEST')
     pdfs = sorted(glob.glob(os.path.join(indir, '*.pdf')))
     if not mfs:                                  # MF แบบ PDF (ชื่อขึ้นต้น MF / MANIFEST)
         mfs = [p for p in pdfs if re.match(r'(MF|MANIFEST)', os.path.basename(p), re.I)]
     ents = [p for p in (a.enter or '').split('|') if p] or [p for p in pdfs if p not in mfs]
+    if not mfs and reps:
+        sys.exit(f'!! ไม่พบไฟล์ MANIFEST — {os.path.basename(reps[0])} เป็นรายงานผลตรวจ EDI ไม่ใช่ MF ; ใส่ไฟล์ MF (.xls / .xlsx) ของเรือ')
     if not mfs or not ents:
         sys.exit('!! ไม่พบไฟล์ MANIFEST (.xls) หรือ ENTER (.pdf) — วางไว้ใน input/ หรือระบุ --manifest/--enter')
     manifest, enter = mfs[0], ents[0]
@@ -4414,6 +4453,8 @@ def main(argv=None):
     print('ENTER    : ' + (' + '.join(f'{n} (หน้า {s}-{e})' for n, s, e in enter_map) if enter_map else enter))
 
     MAN, vessel, man_declared, bl_re = be.parse_manifest(manifest)
+    if not MAN and len(mfs) == 1:
+        sys.exit(f'!! ไม่พบ B/L ในไฟล์ {os.path.basename(manifest)} — ไฟล์นี้ไม่ใช่ CARGO MANIFEST ; ตรวจว่าใส่ไฟล์ MF ถูกไฟล์')
     for extra_mf in mfs[1:]:
         M2, v2, d2, re2 = be.parse_manifest(extra_mf)
         for k, v in M2.items():

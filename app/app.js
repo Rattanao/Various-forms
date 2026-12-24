@@ -154,6 +154,8 @@ def _table(path):
     $('run').disabled = true; $('msg').textContent = ''; $('result').classList.add('hidden');
     reportBytes = null; table = null;
     const mfs = files.filter((f) => f.kind === 'MANIFEST'), ens = files.filter((f) => f.kind === 'ENTER');
+    // ในโปรแกรมไฟล์ชื่อ MF1.xls, MF2.xlsx … → แสดงชื่อไฟล์จริงของผู้ใช้
+    const realName = (t) => t.replace(/(?:\/work\/input\/)?\bMF(\d+)\.(?:xlsx?|pdf)\b/g, (m, n) => (mfs[n - 1] ? mfs[n - 1].name : m));
     try {
       await boot();
       await loadScripts();                     // เว็บอัปเดตระหว่างที่แท็บเปิดอยู่ → ใช้โปรแกรมรุ่นใหม่
@@ -208,7 +210,9 @@ _m.save('/work/input/ENTER.pdf')
         clearDir('/work/output');
         out = run(py.toPy(argv));
       }
+      out = realName(out);
       $('log').textContent = out.trim();
+      $('msg').textContent = (out.match(/^ไม่ใช้ไฟล์ .*$/gm) || []).join('\n');
       if (!py.FS.analyzePath('/work/output/EDI.xlsx').exists) throw new Error(out.trim().split('\n').pop() || 'ไม่ได้รายงาน');
       reportBytes = py.FS.readFile('/work/output/EDI.xlsx');
       table = JSON.parse(py.globals.get('_table')('/work/output/EDI.xlsx'));
@@ -217,7 +221,9 @@ _m.save('/work/input/ENTER.pdf')
     } catch (e) {
       console.error(e);
       setStatus('ตรวจไม่สำเร็จ', 0);
-      $('msg').textContent = 'เกิดข้อผิดพลาด: ' + (e.message || e);
+      const t = realName(String(e.message || e)).trim();
+      // ข้อความที่โปรแกรมแจ้งเอง ('!! …') แสดงตรง ๆ
+      $('msg').textContent = /^!! /.test(t) ? '⚠ ' + t.slice(3) : 'เกิดข้อผิดพลาด: ' + t;
     } finally {
       renderFiles();
     }

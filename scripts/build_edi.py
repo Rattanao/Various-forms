@@ -591,9 +591,47 @@ def _pdf_manifest_rows(path):
     return rows
 
 
+def _xlsx_rows(path):
+    """[bundle-enter-check] MANIFEST แบบ .xlsx (xlrd อ่านได้เฉพาะ .xls) — คืนแถวแบบเดียวกับ _xls_rows
+       (ตัวเลขเป็น float, เซลล์ว่างเป็น '')"""
+    import openpyxl
+    from openpyxl.utils.datetime import to_excel
+    import io
+    with open(path, 'rb') as f:                  # เปิดจากเนื้อไฟล์ — ไฟล์ .xlsx ที่ถูกตั้งชื่อเป็น .xls ก็อ่านได้
+        ws = openpyxl.load_workbook(io.BytesIO(f.read()), data_only=True).worksheets[0]
+    rows = []
+    for cells in ws.iter_rows():
+        vals = []
+        for x in cells:
+            v, fmt = x.value, str(x.number_format or '')
+            if v is None:
+                v = ''
+            elif isinstance(v, bool):
+                v = int(v)
+            elif isinstance(v, (int, float)):
+                v = float(v)
+                if '%' in fmt:
+                    v = f'{v * 100:g}%'
+                elif re.fullmatch(r'0{2,}', fmt.strip()) and v == int(v) and v >= 0:
+                    v = str(int(v)).zfill(len(fmt.strip()))
+            elif not isinstance(v, str):
+                try:
+                    v = float(to_excel(v))
+                except Exception:
+                    v = str(v)
+            vals.append(v)
+        while vals and vals[-1] == '':
+            vals.pop()
+        rows.append(vals)
+    return rows
+
+
 def _xls_rows(path):
     """แถวของชีตแรก. เซลล์ตัวเลขที่จัดรูปแบบเป็น % (เช่น MARKS '100%' ที่ Excel เก็บเป็น 1.0)
        แปลงกลับเป็นข้อความตามที่แสดงในไฟล์ — ไม่งั้น '100%' กลายเป็น '1' (M INTER 2026-11-25)."""
+    with open(path, 'rb') as f:
+        if f.read(4) == b'PK\x03\x04':          # เนื้อไฟล์เป็น .xlsx
+            return _xlsx_rows(path)
     try:
         book = xlrd.open_workbook(path, ragged_rows=True, formatting_info=True)
     except Exception:
