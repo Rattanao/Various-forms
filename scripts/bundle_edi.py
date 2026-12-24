@@ -4266,15 +4266,18 @@ def annotate_report(outpath, MAN, ENT, info):
                 s.value = f"⚠ ENTER เป็นภาพสแกน — ตรวจด้วยตา" if bl in by_cont else s.value
         if prefix:
             note.value = prefix + (note.value or '')
-    # ผู้ใช้ 2026-12-24: แถว OCR — สรุปผลเหลือแค่ 'อ่านด้วย OCR/ตรวจด้วยตา' รายละเอียดย้ายไปต้นหมายเหตุ
-    # (ยกเว้น B/L ที่ไม่มีใน MANIFEST = วิกฤต คงข้อความเต็ม)
-    for r in range(1, ws.max_row + 1):
+    # ผู้ใช้ 2026-12-24: สรุปผลสั้น ๆ — 'ไม่มี M/F' / 'ไม่มี ENTER' / 'อ่านด้วย OCR/ตรวจด้วยตา' ; ข้อความที่เหลือย้ายไปต้นหมายเหตุ
+    _short = (('แต่ไม่มีใน MANIFEST', '⚠ ไม่มี M/F', '⚠ มีใน ENTER แต่ไม่มีใน MANIFEST — เสี่ยงตกหล่นจากใบขน'),
+              ('ไม่มีเอกสาร ENTER เทียบ', '⚠ ไม่มี ENTER', '⚠ ไม่มีเอกสาร ENTER เทียบ'),
+              ('อ่านด้วย OCR — ตรวจด้วยตา', '⚠ อ่านด้วย OCR/ตรวจด้วยตา', '⚠ อ่านด้วย OCR — ตรวจด้วยตา'))
+    for r in range(5, ws.max_row + 1):
         s = ws.cell(r, c_sum)
         v = str(s.value or '')
-        if 'อ่านด้วย OCR — ตรวจด้วยตา' not in v or 'ไม่มีใน MANIFEST' in v:
+        hit = next((h for h in _short if h[0] in v), None)
+        if not hit or str(ws.cell(r, 2).value or '').startswith('TOTAL'):
             continue
-        rest = ' ; '.join(t for t in v.split(' ; ') if 'อ่านด้วย OCR — ตรวจด้วยตา' not in t)
-        s.value = '⚠ อ่านด้วย OCR/ตรวจด้วยตา'
+        rest = ' ; '.join(t for t in v.split(' ; ') if t.strip() != hit[2])
+        s.value = hit[1]
         if rest:
             nt = ws.cell(r, c_note)
             nt.value = f"สรุป: {rest} ; {nt.value or ''}"

@@ -142,7 +142,7 @@
         <li><span class="sw org">สีส้ม</span> = ต้องตรวจด้วยตา (OCR / อ่านไม่ชัด / ใบแนบที่ไม่อยู่ในชุด)</li>
         <li><span class="sw grn">✔ ผ่าน</span> = ทุกช่องตรง</li>
         <li>แสดงทุก B/L ของ MF เรียงตาม MF — <b>ไม่มี ENTER</b> = ช่อง B/L NO. <span class="sw yel">สีเหลืองเข้ม</span></li>
-        <li><b>B/L ที่มีใน ENTER แต่ไม่มีใน MANIFEST</b> = วิกฤต</li>
+        <li><span class="sw red">⚠ ไม่มี M/F</span> = B/L มีใน ENTER แต่ไม่มีใน MANIFEST (วิกฤต) · <b>⚠ ไม่มี ENTER</b> = B/L มีใน MANIFEST แต่ไม่มีเอกสาร ENTER</li>
         <li>ช่อง <b>หมายเหตุ</b> พับไว้ก่อน — กด <b>แสดง</b> / <b>พับ</b> ทีละแถว หรือ <b>เปิดทั้งหมด</b> / <b>พับทั้งหมด</b> ที่หัวตาราง</li>
         <li>แถวยอดรวม (TOTAL) เทียบ PKG / G.W. / MEAS. รวม และจำนวนตู้</li>
       </ul></details>
@@ -194,6 +194,6 @@
 
 <script src="https://cdn.jsdelivr.net/pyodide/v0.28.3/full/pyodide.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
-<script src="app/app.js?v=20261224c"></script>
+<script src="app/app.js?v=20261224d"></script>
 </body>
 </html>

@@ -245,11 +245,11 @@ _m.save('/work/input/ENTER.pdf')
       `<div class="k">ENTER</div><div>${esc(files.filter((f) => f.kind === 'ENTER').map((f) => f.name).join(' + '))}</div>` +
       (ocr ? `<div class="k">OCR</div><div>หน้า ${esc(ocr.split(',').map((s) => s.split('=')[0].trim()).join(', '))}</div>` : '') +
       (unread ? `<div class="k">อ่านไม่ได้</div><div>หน้า ${esc(unread)}</div>` : '');
-    const crit = rows.filter((c) => /ไม่มีใน MANIFEST/.test(c[0].v)).length;
+    const crit = rows.filter((c) => /ไม่มี M\/F/.test(c[0].v)).length;
     $('chips').innerHTML =
       `<span class="chip all">ทั้งหมด ${rows.length} B/L</span><span class="chip bad">⚠ ต้องตรวจ ${issues}</span>` +
       `<span class="chip ok">✔ ผ่าน ${rows.length - issues}</span>` +
-      (crit ? `<span class="chip bad">⚠⚠ ไม่มีใน MANIFEST ${crit}</span>` : '') +
+      (crit ? `<span class="chip bad">⚠⚠ ไม่มี M/F ${crit}</span>` : '') +
       (skipped ? `<span class="chip warn">B/L ใน MF ที่ไม่มีใน ENTER ${skipped} (ไม่ลงผล)</span>` : '') +
       (total && total[0].s === 'grn' ? '<span class="chip ok">ยอดรวมตรงกัน</span>' : '<span class="chip bad">⚠ ยอดรวมไม่ตรง</span>');
     const NUM = /^(TOTAL PKG|G\.W\.|MEAS\.)/, WIDE = /MARKS|DESC|สรุปผล|CNEE|CNTRS/;
