@@ -189,6 +189,12 @@ into the clone, run the sanitizer (customer names used as examples → ABC/XYZ, 
 container digits → 0000000; regexes are untouched), check `ast.parse`, re-run one test job from the clone and
 compare with the skill's own output (must be 0 differences), then commit + push. Customer files never go up.
 
+**Web OCR, second pass (2026-12-25):** a scan page with coloured pen boxes is also OCRed with the coloured ink removed
+(`noink_pix`, key `-(page+1)` in `BROWSER_OCR`, two Tesseract workers at once). `_ocr_fill_ink` uses the ink-free pass as the
+base and adds lines only the normal pass has; if the ink-free pass loses the SHIPPER'S LOAD row the normal pass is used.
+`_rb_of` runs on both and empty fields are filled from the other. Pyodide's older MuPDF decodes ลากตู้ as `ลากต`; the PC gives
+`ลากตต` — keep both patterns (`ลากตตดรวน` = ลากตู้ด่วน in old jobs).
+
 ## Files
 
 - `scripts/bundle_edi.py` — the bundle reader (page types, form profiles, OCR) + report post-processing.
@@ -353,6 +359,11 @@ then run the regression (end of this section). Prefer **one `FORM_PROFILES` entr
 | **GLOBAL BANGKOK TRANSPORT** / **CHIEF OVERSEA** letters (ORCA layout); STATUS is a loose `**CY/CY**` or `CY/CY` + Thai text | LETTER | 2026-12-25 (job-25) |
 | **XCE LOGISTICS** landscape AMENDMENT table (`**STATUS : CY/CY …`; HS code alone on a line under the goods is DESC) | TABLE | 2026-12-25 (job-25) |
 | Scanned B/L whose container no. has digits read as letters (`ABCU1te4567`) | `_ocr_cont_missing`: taken as the MF container only when every digit that was read is equal, at most 3 are unread and just one MF container fits; one different digit = still reported | 2026-12-25 (job-26) |
+| **UNITHAI / United Thai Logistics** Thai letter (`CONSIGNEE จากเดิม: A … เปลี่ยนเป็น: B`, `MARKS:`, `PKGS: n CARTONS n KGS n CBM` on one line) | LETTER + `_letter_change`: consignee = the name after `เปลี่ยนเป็น`; Thai font may decode ่ as another letter | 2026-12-25 (job-27) |
+| Typed `Description: …` (one or more lines) on an ARRIVAL NOTICE that also has red boxes | the typed description is what the customer ENTERs and replaces the text in the red box (`_apply_labelled_annots`); the printed text is still used for DG | 2026-12-25 (job-27) |
+| Typed `CY  D/O-LCB`, `… สถานะ CY` | STATUS CY (`STATUS_KW`) | 2026-12-25 (job-27) |
+| MF glues UN to the last word (`… ABCUN 1234 CLASS 9`) | removed by `_DG_TOK` before the red-box DESC comparison | 2026-12-25 (job-27) |
+| Scanned B/L with the consignee highlighted / boxed (label not seen by OCR, printed name taken as handwriting) | label placed from the E.T.A row (`_fix_an_labels`), capital-letter lines under it are kept; package type and DG missing in the first OCR pass are taken from the 200 / 400 dpi passes | 2026-12-25 (job-27) |
 | Scanned multi-B/L sheet (KR "AS PER ATTACHED SHEET", CONSIGNEE / CONT.NO. / B/L NO. per block) where OCR reads the last letter of a sub-B/L as a digit (`…2727I` → `…27271`) | `_ocr_suffix_eq`: that reading equals the sub-B/L exactly (was distance 1 to every sub-B/L A–I and the master, so the page was taken as a copy of the master and …I had no ENTER) | 2026-12-17 (job-20) |
 | **LX Pantos** "AMENDMENT OF MANIFEST OF": `3` and `CARTONS` are two texts with slightly different y (`CARTONS` first) | layout J joins every text of the NO PACKAGES column on that row, left to right (count was empty) | 2026-12-17 (job-20) |
 | **ORCA FORWARD** (letter "ARRANGE TO AMEND MANIFEST AS WELL AS DELIVERY ORDER", one B/L per page: `STATUS : CY/CY` on the FROM line, `B/L NO.:` + `CONTR.` (2nd container printed under the 1st), table MARKS AND NOS. / NO.OF P'KGS / DESCRIPTION OF GOODS, `GROSS WT. =`, `CBM. =`, `CNEE :`) | LETTER label/value — read correctly with no code change (tests/job-03). ORCA sends **one PDF per B/L** (`sfimmblcover_attach01*.pdf`): merge them into one ENTER.pdf in the scratchpad and pass `--enter`. Web page: repo `Rattanao/Orca` (`docs/`), synced into the combined site `Rattanao/Check-MNF-Forwarder` as `tools/orca/` by `sync.sh` | 2026-11-11 |
